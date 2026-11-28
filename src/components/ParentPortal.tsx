@@ -115,6 +115,11 @@ import {
   resetWordRepetitionHistory,
   ParentWordBankStats
 } from '../services/wordRotationEngine';
+import { addCustomAlias } from '../data/homophones';
+import {
+  getTopFrequentMismatches,
+  FrequentMismatchSummary,
+} from '../services/wordMismatchLog';
 
 function generateClientSideBookSegments(rawText: string, language: AppLanguage, pageNumber: number = 1): ParsedPageContentResult {
   return parseSourcePageText(rawText, language, pageNumber);
@@ -187,6 +192,7 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
   const [animationsOn, setAnimationsOn] = useState(() => getAppSettings().animationsEnabled);
   const [saveVoiceRecording, setSaveVoiceRecording] = useState(() => getAppSettings().saveVoiceRecording);
   const [notificationsOn, setNotificationsOn] = useState(() => getAppSettings().notificationsEnabled);
+  const [lenientBeginnerMode, setLenientBeginnerMode] = useState(() => getAppSettings().lenientBeginnerMode);
   const [settingsSavedMessage, setSettingsSavedMessage] = useState(false);
 
   // Custom Parent Rewards / Gifts states
@@ -246,6 +252,10 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
   const [copiedReportNotice, setCopiedReportNotice] = useState(false);
   const [showResetProfileModal, setShowResetProfileModal] = useState(false);
   const [wordBankStats, setWordBankStats] = useState<ParentWordBankStats>(() => getParentWordBankStats(profile.childId));
+  const [frequentMismatches, setFrequentMismatches] = useState<FrequentMismatchSummary[]>(() =>
+    getTopFrequentMismatches(15)
+  );
+  const [aliasAddedNotice, setAliasAddedNotice] = useState<string | null>(null);
   const [showResetRotationModal, setShowResetRotationModal] = useState(false);
   const [rotationResetNotice, setRotationResetNotice] = useState(false);
   const reportCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -267,13 +277,20 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
     const handleWordBankChange = () => {
       setWordBankStats(getParentWordBankStats(profile.childId));
     };
+    const handleMismatchesChange = () => {
+      setFrequentMismatches(getTopFrequentMismatches(15));
+    };
     window.addEventListener('readbuddy_speech_profile_changed', handleProfileChange);
     window.addEventListener('readbuddy_word_bank_updated', handleWordBankChange);
     window.addEventListener('readbuddy_reading_progress_updated', handleWordBankChange);
+    window.addEventListener('readbuddy_mismatch_log_updated', handleMismatchesChange);
+    window.addEventListener('readbuddy_aliases_updated', handleMismatchesChange);
     return () => {
       window.removeEventListener('readbuddy_speech_profile_changed', handleProfileChange);
       window.removeEventListener('readbuddy_word_bank_updated', handleWordBankChange);
       window.removeEventListener('readbuddy_reading_progress_updated', handleWordBankChange);
+      window.removeEventListener('readbuddy_mismatch_log_updated', handleMismatchesChange);
+      window.removeEventListener('readbuddy_aliases_updated', handleMismatchesChange);
     };
   }, [profile.childId]);
 
@@ -494,6 +511,7 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
       animationsEnabled: animationsOn,
       saveVoiceRecording,
       notificationsEnabled: notificationsOn,
+      lenientBeginnerMode,
     });
 
     if (newPin.trim().length === 4) {
@@ -1859,6 +1877,78 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
                   </div>
                 </div>
 
+                {/* Frequent Pronunciation Mismatches & Custom Accepted Alias Manager */}
+                <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                        {language === 'en' ? 'Frequent Speech Mismatches' : 'अक्सर गलत पहचाने गए शब्द'}
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        {language === 'en'
+                          ? 'If the mic mishears a correct pronunciation (e.g. eye → i), accept it as an alias.'
+                          : 'यदि माइक सही उच्चारण को अलग शब्द सुनता है, तो उसे स्वीकृत विकल्प (alias) में जोड़ें।'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {aliasAddedNotice && (
+                    <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
+                      {aliasAddedNotice}
+                    </div>
+                  )}
+
+                  {frequentMismatches.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic py-2">
+                      {language === 'en'
+                        ? 'No frequent mismatches recorded yet.'
+                        : 'अभी तक कोई बार-बार गलत पहचाना गया शब्द दर्ज नहीं हुआ है।'}
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                      {frequentMismatches.map((item) => (
+                        <div
+                          key={`${item.expected}::${item.heard}`}
+                          className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-extrabold text-slate-900">"{item.expected}"</span>
+                              <span className="text-slate-400">→</span>
+                              <span className="font-mono font-bold text-rose-700">"{item.heard}"</span>
+                              <span className="text-[10px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">
+                                {item.count}×
+                              </span>
+                            </div>
+                            {item.heardAlternatives.length > 1 && (
+                              <p className="text-[10px] text-slate-500 truncate mt-0.5">
+                                {language === 'en' ? 'Other heard:' : 'अन्य:'} {item.heardAlternatives.slice(1).join(', ')}
+                              </p>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              addCustomAlias(item.expected, item.heard);
+                              setFrequentMismatches(getTopFrequentMismatches(15));
+                              setAliasAddedNotice(
+                                language === 'en'
+                                  ? `✓ Added "${item.heard}" as accepted alias for "${item.expected}"`
+                                  : `✓ "${item.expected}" के लिए "${item.heard}" को स्वीकृत विकल्प में जोड़ा गया`
+                              );
+                              setTimeout(() => setAliasAddedNotice(null), 3000);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0 transition active:scale-95 cursor-pointer"
+                          >
+                            {language === 'en' ? 'Add as accepted alias' : 'स्वीकृत विकल्प जोड़ें'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <WordDifficultyReport
                   language={language}
                   profile={profile}
@@ -2817,7 +2907,11 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSaveVoiceRecording(!saveVoiceRecording)}
+                    onClick={() => {
+                      const nextVal = !saveVoiceRecording;
+                      setSaveVoiceRecording(nextVal);
+                      saveAppSettings({ saveVoiceRecording: nextVal });
+                    }}
                     className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
                       saveVoiceRecording ? 'bg-indigo-600' : 'bg-slate-300'
                     }`}
@@ -2826,6 +2920,40 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
                     <span
                       className={`block w-5 h-5 bg-white rounded-full shadow-md transform transition-transform ${
                         saveVoiceRecording ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Lenient Mode for Beginners Toggle (Default ON) */}
+                <div className="flex items-center justify-between p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200">
+                  <div className="pr-3">
+                    <span className="block text-xs font-bold text-slate-900">
+                      {language === 'en'
+                        ? 'Lenient mode for beginners'
+                        : 'शुरुआती बच्चों के लिए लचीला मोड (Lenient Mode)'}
+                    </span>
+                    <span className="block text-[11px] text-slate-600 mt-0.5">
+                      {language === 'en'
+                        ? 'Accepts homophones & close sounds for 1–3 letter words (eye→i, sun→son, pin→pen) and gives 2 tries before marking wrong. Turn OFF for strict checking.'
+                        : 'छोटे शब्दों में मिलते-जुलते उच्चारण (जैसे eye→i, sun→son, pin→pen) स्वीकार करता है और गलत मानने से पहले २ मौके देता है।'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextVal = !lenientBeginnerMode;
+                      setLenientBeginnerMode(nextVal);
+                      saveAppSettings({ lenientBeginnerMode: nextVal });
+                    }}
+                    className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
+                      lenientBeginnerMode ? 'bg-indigo-600' : 'bg-slate-300'
+                    }`}
+                    title={lenientBeginnerMode ? 'Turn lenient mode off (strict)' : 'Turn lenient mode on'}
+                  >
+                    <span
+                      className={`block w-5 h-5 bg-white rounded-full shadow-md transform transition-transform ${
+                        lenientBeginnerMode ? 'translate-x-6' : 'translate-x-1'
                       }`}
                     />
                   </button>

@@ -170,6 +170,158 @@ export function wordSimilarity(a: string, b: string): number {
 }
 
 /**
+ * Soundex code tailored for short English reading comparisons.
+ * Normalizes initial c/q -> k and ph -> f while keeping distinct consonant initials (p vs b, t vs d, etc.).
+ */
+export function soundexCode(raw: string): string {
+  const clean = (raw || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (!clean) return '';
+
+  // Normalize common English phonetic starts
+  let word = clean
+    .replace(/^kn|^gn|^pn/, 'n')
+    .replace(/^wr/, 'r')
+    .replace(/^wh/, 'w')
+    .replace(/^ph/, 'f')
+    .replace(/^[cq]/, 'k');
+
+  const mapChar = (ch: string): string => {
+    if ('bfpv'.includes(ch)) return '1';
+    if ('cgjkqsxz'.includes(ch)) return '2';
+    if ('dt'.includes(ch)) return '3';
+    if (ch === 'l') return '4';
+    if ('mn'.includes(ch)) return '5';
+    if (ch === 'r') return '6';
+    return '0';
+  };
+
+  const firstLetter = word[0].toUpperCase();
+  let code = firstLetter;
+  let prevDigit = mapChar(word[0]);
+
+  for (let i = 1; i < word.length && code.length < 4; i++) {
+    const ch = word[i];
+    if ('hw'.includes(ch)) continue;
+    const digit = mapChar(ch);
+    if (digit !== '0' && digit !== prevDigit) {
+      code += digit;
+    }
+    if (!'aeiouy'.includes(ch)) {
+      prevDigit = digit;
+    } else {
+      prevDigit = '0';
+    }
+  }
+
+  return (code + '000').slice(0, 4);
+}
+
+/**
+ * Lightweight Metaphone-style consonant skeleton preserving key consonant contrasts
+ * (keeps p/b, t/d, k/g distinct so cat/bat or cat/dog don't falsely collide, while matching
+ * c/k/q -> K, ph/f -> F, s/z -> S, sh/ch -> X, kn -> N, double letters collapsed).
+ */
+export function simpleMetaphoneCode(raw: string): string {
+  const clean = (raw || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (!clean) return '';
+
+  let s = clean
+    .replace(/^kn|^gn|^pn/, 'n')
+    .replace(/^wr/, 'r')
+    .replace(/^wh/, 'w')
+    .replace(/ph/g, 'f')
+    .replace(/ck/g, 'k')
+    .replace(/sh|ch/g, 'X')
+    .replace(/th/g, '0')
+    .replace(/qu/g, 'kw')
+    .replace(/c([eiy])/g, 's$1')
+    .replace(/[cq]/g, 'k')
+    .replace(/z/g, 's')
+    .replace(/v/g, 'f')
+    .replace(/([a-z0x])\1+/gi, '$1');
+
+  // Remove trailing silent 'e' on words > 2 chars
+  if (s.length > 2 && s.endsWith('e')) {
+    s = s.slice(0, -1);
+  }
+
+  // Keep leading vowel as 'A' if word starts with a vowel, then only consonants
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    const isVowel = 'aeiouy'.includes(ch);
+    if (i === 0 && isVowel) {
+      out += 'A';
+    } else if (!isVowel && ch !== 'h' && ch !== 'w') {
+      out += ch.toUpperCase();
+    } else if (i === 0 && (ch === 'h' || ch === 'w')) {
+      out += ch.toUpperCase();
+    }
+  }
+
+  // If word is pure vowels/silent letters (like 'eye', 'aye', 'i'), collapse to 'A'
+  return out || 'A';
+}
+
+/**
+ * Returns true if two English words have matching Soundex or Metaphone codes
+ */
+export function arePhoneticallyEquivalent(a: string, b: string): boolean {
+  const cleanA = (a || '').toLowerCase().replace(/[^a-z]/g, '');
+  const cleanB = (b || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (!cleanA || !cleanB) return false;
+  if (cleanA === cleanB) return true;
+
+  // Guard against ultra-short single-consonant collisions
+  const sxA = soundexCode(cleanA);
+  const sxB = soundexCode(cleanB);
+  const mpA = simpleMetaphoneCode(cleanA);
+  const mpB = simpleMetaphoneCode(cleanB);
+
+  // If both are vowel-only sounds (e.g. eye / aye / ai / i)
+  if (mpA === 'A' && mpB === 'A') {
+    return true;
+  }
+
+  // Require matching Metaphone OR matching Soundex with same initial consonant sound
+  if (mpA && mpB && mpA === mpB && mpA.length >= 2) {
+    return true;
+  }
+  if (sxA && sxB && sxA === sxB && sxA !== `${sxA[0]}000`) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true if two short words have the same length (>= 2), identical consonants,
+ * and differ by ONLY a single English vowel letter (e.g. pin/pen, sun/son, bat/bet).
+ */
+export function isSingleVowelDifferenceOnly(a: string, b: string): boolean {
+  const cleanA = (a || '').toLowerCase().replace(/[^a-z]/g, '');
+  const cleanB = (b || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (!cleanA || !cleanB || cleanA.length !== cleanB.length || cleanA.length < 2) {
+    return false;
+  }
+  if (cleanA === cleanB) return false;
+
+  const vowels = new Set(['a', 'e', 'i', 'o', 'u']);
+  let diffCount = 0;
+
+  for (let i = 0; i < cleanA.length; i++) {
+    if (cleanA[i] !== cleanB[i]) {
+      if (!vowels.has(cleanA[i]) || !vowels.has(cleanB[i])) {
+        return false;
+      }
+      diffCount++;
+      if (diffCount > 1) return false;
+    }
+  }
+
+  return diffCount === 1;
+}
+
+/**
  * Detect if mismatch corresponds to an expected sound substitution
  */
 export function detectSubstitution(

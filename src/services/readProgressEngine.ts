@@ -8,8 +8,15 @@
  */
 
 import { AppLanguage } from '../types';
-import { wordSimilarity, detectSubstitution, normalizeForCompare } from './soundAnalysis';
-import { addStars } from './storage';
+import {
+  wordSimilarity,
+  detectSubstitution,
+  normalizeForCompare,
+  arePhoneticallyEquivalent,
+  isSingleVowelDifferenceOnly,
+} from './soundAnalysis';
+import { addStars, isLenientBeginnerMode } from './storage';
+import { isHomophoneOrAliasMatch } from '../data/homophones';
 import { ReadWordItem } from '../data/readModuleData';
 import { analyzeRepeatedWordArtifacts } from './smartVoiceIsolationEngine';
 import {
@@ -30,6 +37,7 @@ export interface ReadAttemptResult {
   educationalTipEn?: string;
   educationalTipHi?: string;
   needsMorePractice: boolean;
+  isFirstShortWordMiss?: boolean;
   isAudioRetry?: boolean;
   audioQualityScore?: number;
   audioRetryReason?: string;
@@ -319,52 +327,135 @@ export function analyzeReadingAttempt(
   expectedText: string,
   spokenTranscript: string,
   attemptNumber: number,
-  language: AppLanguage = 'en'
+  language: AppLanguage = 'en',
+  alternatives: string[] = []
 ): ReadAttemptResult {
-  // Deduplicate repeated ASR artifact tokens (e.g. 'red red mango' -> 'red mango')
-  const repeatAnalysis = analyzeRepeatedWordArtifacts(expectedText, spokenTranscript);
-  const effectiveSpoken = repeatAnalysis.cleanedTranscript;
-
+  const isLenient = isLenientBeginnerMode();
   const cleanExp = normalizeForCompare(expectedText, language).toLowerCase();
-  const cleanSpk = normalizeForCompare(effectiveSpoken, language).toLowerCase();
+  const isShortWord = cleanExp.length > 0 && cleanExp.length <= 3;
 
-  const similarity = wordSimilarity(cleanExp, cleanSpk);
-  const isExact = cleanExp.length > 0 && cleanSpk.length > 0 && cleanExp === cleanSpk;
+  // Build candidate list: when lenient mode is ON, check ALL up to 5 alternatives; when OFF, keep strict single-transcript behavior
+  const rawCandidates = isLenient
+    ? [spokenTranscript, ...(Array.isArray(alternatives) ? alternatives : [])]
+    : [spokenTranscript];
 
-  // Detect genuine child articulation substitutions (e.g. 'r' -> 'w' in rabbit -> wabbit)
-  const sub = detectSubstitution(cleanExp, cleanSpk, language);
-  const isPhoneticSubstitution = !!(sub && similarity >= 0.75);
+  const uniqueCandidates: string[] = [];
+  const seenCand = new Set<string>();
+  for (const rawCand of rawCandidates) {
+    const trimmed = (rawCand || '').trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seenCand.has(key)) continue;
+    seenCand.add(key);
+    uniqueCandidates.push(trimmed);
+  }
+  if (uniqueCandidates.length === 0) {
+    uniqueCandidates.push('');
+  }
 
-  // Recognition check: Did child attempt the intended word or a close phonetic approximation?
-  // Do NOT match random short substrings (e.g. "a" or "at" matching "alligator")
-  const isRecognized =
-    isExact ||
-    isPhoneticSubstitution ||
-    similarity >= 0.70 ||
-    (cleanExp.length >= 4 && cleanSpk.length >= 4 && (cleanExp.includes(cleanSpk) || cleanSpk.includes(cleanExp)) && similarity >= 0.65);
+  let bestSpokenDisplay = spokenTranscript || '';
+  let bestSimilarity = 0;
+  let bestClarityScore = 0;
+  let bestIsExact = false;
+  let bestIsPhoneticSub = false;
+  let bestIsRecognized = false;
+  let bestIsSuccess = false;
 
-  // Clarity score: 0 to 100%
-  const clarityScore = isExact ? 100 : Math.round(similarity * 100);
+  for (const cand of uniqueCandidates) {
+    const repeatAnalysis = analyzeRepeatedWordArtifacts(expectedText, cand);
+    const effectiveSpoken = repeatAnalysis.cleanedTranscript;
+    const cleanSpk = normalizeForCompare(effectiveSpoken, language).toLowerCase();
 
-  // Success threshold for advancing with Green Tick:
-  // - Exact match: always 100% success
-  // - Short words (<= 3 chars, e.g. cat, dog, bat): must be EXACT or valid substitution (>=80% sim)
-  // - Words (>= 4 chars): must have >= 80% clarity score or valid phonetic substitution
-  let isSuccess = false;
-  if (isExact) {
-    isSuccess = true;
-  } else if (cleanExp.length <= 3) {
-    isSuccess = isPhoneticSubstitution && similarity >= 0.80;
-  } else {
-    isSuccess = clarityScore >= 80 || (isPhoneticSubstitution && similarity >= 0.75);
+    const similarity = wordSimilarity(cleanExp, cleanSpk);
+    const isExact = cleanExp.length > 0 && cleanSpk.length > 0 && cleanExp === cleanSpk;
+
+    // Homophone / alias match counts as exact match when lenient mode is ON
+    const isAlias =
+      isLenient &&
+      cleanExp.length > 0 &&
+      cleanSpk.length > 0 &&
+      (isHomophoneOrAliasMatch(expectedText, effectiveSpoken) ||
+        isHomophoneOrAliasMatch(cleanExp, cleanSpk));
+
+    // Detect genuine child articulation substitutions (e.g. 'r' -> 'w' in rabbit -> wabbit)
+    const sub = detectSubstitution(cleanExp, cleanSpk, language);
+    const isPhoneticSubstitution = !!(sub && similarity >= 0.75);
+
+    // Lenient short-word checks (Soundex/Metaphone OR single-vowel difference for Hindi-medium/beginner level)
+    const isPhoneticMatch =
+      isLenient && isShortWord && cleanSpk.length > 0 && arePhoneticallyEquivalent(cleanExp, cleanSpk);
+    const isVowelOnlyDiff =
+      isLenient &&
+      isShortWord &&
+      (language === 'hi' || isLenient) &&
+      isSingleVowelDifferenceOnly(cleanExp, cleanSpk);
+
+    const isRecognized =
+      isExact ||
+      isAlias ||
+      isPhoneticMatch ||
+      isVowelOnlyDiff ||
+      isPhoneticSubstitution ||
+      similarity >= 0.70 ||
+      (cleanExp.length >= 4 &&
+        cleanSpk.length >= 4 &&
+        (cleanExp.includes(cleanSpk) || cleanSpk.includes(cleanExp)) &&
+        similarity >= 0.65);
+
+    const clarityScore =
+      isExact || isAlias
+        ? 100
+        : isPhoneticMatch || isVowelOnlyDiff
+        ? Math.max(85, Math.round(similarity * 100))
+        : Math.round(similarity * 100);
+
+    let isSuccess = false;
+    if (isExact || isAlias) {
+      isSuccess = true;
+    } else if (cleanExp.length <= 3) {
+      if (isLenient) {
+        isSuccess =
+          isPhoneticMatch ||
+          isVowelOnlyDiff ||
+          (isPhoneticSubstitution && similarity >= 0.80);
+      } else {
+        // Strict legacy behavior when lenient mode is OFF
+        isSuccess = isPhoneticSubstitution && similarity >= 0.80;
+      }
+    } else {
+      // Longer words (>= 4 chars): keep existing clarity score logic unchanged
+      isSuccess = clarityScore >= 80 || (isPhoneticSubstitution && similarity >= 0.75);
+    }
+
+    // Track best candidate; return immediately on first winning match across all 5 alternatives
+    if (isSuccess) {
+      bestSpokenDisplay = cand;
+      bestSimilarity = Math.max(bestSimilarity, similarity);
+      bestClarityScore = clarityScore;
+      bestIsExact = isExact || isAlias;
+      bestIsPhoneticSub = isPhoneticSubstitution;
+      bestIsRecognized = true;
+      bestIsSuccess = true;
+      break;
+    }
+
+    if (similarity >= bestSimilarity || bestSpokenDisplay === '') {
+      bestSpokenDisplay = cand;
+      bestSimilarity = similarity;
+      bestClarityScore = clarityScore;
+      bestIsExact = isExact;
+      bestIsPhoneticSub = isPhoneticSubstitution;
+      bestIsRecognized = isRecognized;
+    }
   }
 
   let feedbackTextEn = '';
   let feedbackTextHi = '';
   let educationalTipEn: string | undefined;
   let educationalTipHi: string | undefined;
+  let isFirstShortWordMiss = false;
 
-  if (isSuccess) {
+  if (bestIsSuccess) {
     const positivePhrases = [
       '✓ Great reading!',
       '✓ Nice work!',
@@ -380,7 +471,14 @@ export function analyzeReadingAttempt(
     const pick = Math.floor(Math.random() * positivePhrases.length);
     feedbackTextEn = positivePhrases[pick];
     feedbackTextHi = positivePhrasesHi[pick];
-  } else if (isRecognized) {
+  } else if (isLenient && isShortWord && attemptNumber === 1) {
+    // 2 attempts for short words before marking wrong: gentle prompt on first miss
+    isFirstShortWordMiss = true;
+    feedbackTextEn = 'Ek baar aur try karo! 😊';
+    feedbackTextHi = 'एक बार और ट्राई करो! 😊';
+    educationalTipEn = 'Good start! Tap Read Aloud and say the word clearly once more.';
+    educationalTipHi = 'अच्छा प्रयास! बटन दबाकर शब्द को एक बार फिर से साफ बोलें।';
+  } else if (bestIsRecognized) {
     // Child attempted word but pronunciation differs
     feedbackTextEn = attemptNumber < 3
       ? "Good try! Let's say it once more clearly."
@@ -405,17 +503,18 @@ export function analyzeReadingAttempt(
   }
 
   return {
-    isRecognized,
-    clarityScore,
-    isSuccess,
+    isRecognized: bestIsRecognized,
+    clarityScore: bestIsExact ? 100 : bestClarityScore,
+    isSuccess: bestIsSuccess,
     attemptNumber,
     expectedText,
-    spokenText: spokenTranscript || '(Unclear / Silence)',
+    spokenText: bestSpokenDisplay || '(Unclear / Silence)',
     feedbackTextEn,
     feedbackTextHi,
     educationalTipEn,
     educationalTipHi,
-    needsMorePractice: !isSuccess,
+    needsMorePractice: !bestIsSuccess && !isFirstShortWordMiss,
+    isFirstShortWordMiss,
   };
 }
 

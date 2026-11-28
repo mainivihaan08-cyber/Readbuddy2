@@ -466,16 +466,19 @@ export interface AppSettings {
   animationsEnabled: boolean;
   saveVoiceRecording: boolean;
   notificationsEnabled: boolean;
+  lenientBeginnerMode: boolean;
 }
 
 export function getAppSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     const directVoice = localStorage.getItem('readbuddy_save_voice_recording');
+    const directLenient = localStorage.getItem('readbuddy_lenient_beginner_mode');
     const defaultSettings: AppSettings = {
       animationsEnabled: true,
       saveVoiceRecording: directVoice === 'true',
       notificationsEnabled: localStorage.getItem('readbuddy_notifications_enabled') !== 'false',
+      lenientBeginnerMode: directLenient !== 'false',
     };
     if (!raw) return defaultSettings;
     const parsed = JSON.parse(raw);
@@ -483,11 +486,25 @@ export function getAppSettings(): AppSettings {
       animationsEnabled: true,
       saveVoiceRecording: directVoice !== null ? directVoice === 'true' : !!parsed.saveVoiceRecording,
       notificationsEnabled: localStorage.getItem('readbuddy_notifications_enabled') !== 'false',
+      lenientBeginnerMode:
+        directLenient !== null
+          ? directLenient !== 'false'
+          : parsed.lenientBeginnerMode !== false,
       ...parsed,
+      ...(directLenient !== null ? { lenientBeginnerMode: directLenient !== 'false' } : {}),
     };
   } catch {
-    return { animationsEnabled: true, saveVoiceRecording: false, notificationsEnabled: true };
+    return {
+      animationsEnabled: true,
+      saveVoiceRecording: false,
+      notificationsEnabled: true,
+      lenientBeginnerMode: true,
+    };
   }
+}
+
+export function isLenientBeginnerMode(): boolean {
+  return getAppSettings().lenientBeginnerMode !== false;
 }
 
 export function saveAppSettings(settings: Partial<AppSettings>): AppSettings {
@@ -501,12 +518,20 @@ export function saveAppSettings(settings: Partial<AppSettings>): AppSettings {
     if (settings.notificationsEnabled !== undefined) {
       localStorage.setItem('readbuddy_notifications_enabled', String(settings.notificationsEnabled));
     }
+    if (settings.lenientBeginnerMode !== undefined) {
+      localStorage.setItem('readbuddy_lenient_beginner_mode', String(settings.lenientBeginnerMode));
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('readbuddy_settings_changed'));
     }
     return updated;
   } catch {
-    return { animationsEnabled: true, saveVoiceRecording: false, notificationsEnabled: true };
+    return {
+      animationsEnabled: true,
+      saveVoiceRecording: false,
+      notificationsEnabled: true,
+      lenientBeginnerMode: true,
+    };
   }
 }
 

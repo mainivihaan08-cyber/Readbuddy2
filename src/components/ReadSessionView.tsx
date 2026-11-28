@@ -27,7 +27,12 @@ import {
   ReadStoryItem,
 } from '../data/readModuleData';
 import { speakWord } from '../services/speech';
-import { cleanWord, wordSimilarity, normalizeForCompare } from '../services/soundAnalysis';
+import {
+  wordSimilarity,
+  normalizeForCompare,
+  arePhoneticallyEquivalent,
+  isSingleVowelDifferenceOnly,
+} from '../services/soundAnalysis';
 import {
   analyzeReadingAttempt,
   recordItemResult,
@@ -37,11 +42,9 @@ import {
 import { recordAdaptiveAttemptResult } from '../services/aiAdaptiveReadingEngine';
 import {
   evaluateChildReadingAttemptWithAudioIsolation,
-  detectAudioCapabilities,
   VoiceIsolationAttemptResult
 } from '../services/smartVoiceIsolationEngine';
 import {
-  acquireMicrophoneStream,
   stopMicrophoneStream,
   unlockAudioContext,
 } from '../services/audioStreamManager';
@@ -49,7 +52,9 @@ import { AudioMeter } from './AudioMeter';
 import { triggerSuccessConfetti } from '../utils/confetti';
 import { MouthGuideView } from './MouthGuideView';
 import { detectFirstDifficultSound } from '../data/mouthGuideData';
-import { getActiveChildId } from '../services/storage';
+import { getActiveChildId, isLenientBeginnerMode } from '../services/storage';
+import { isHomophoneOrAliasMatch } from '../data/homophones';
+import { recordWordMismatch } from '../services/wordMismatchLog';
 import {
   buildSmartSessionQueue,
   resolveSessionItemsByIds,
@@ -172,14 +177,18 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
   const recognitionRef = useRef<any>(null);
   const autoAdvanceTimerRef = useRef<any>(null);
   const countdownTimerRef = useRef<any>(null);
+  const shortWordSilenceTimerRef = useRef<any>(null);
   const isRecordingRef = useRef<boolean>(false);
   const currentAttemptCountRef = useRef<number>(0);
   const speechCapturedRef = useRef<boolean>(false);
   const latestTranscriptRef = useRef<string>('');
+  const latestAlternativesRef = useRef<string[]>([]);
   const voiceDetectedDuringSessionRef = useRef<boolean>(false);
   const voiceFramesCountRef = useRef<number>(0);
   const peakVoiceLevelRef = useRef<number>(0);
   const lastVoiceActiveTimeRef = useRef<number>(0);
+  const recordingStartedAtRef = useRef<number>(0);
+  const shortWordRetriedEndRef = useRef<boolean>(false);
 
   // Web Audio API refs for real-time mic signal visualizer
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -212,6 +221,9 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
       stopAudioVisualizer();
       if (countdownTimerRef.current) {
         clearInterval(countdownTimerRef.current);
+      }
+      if (shortWordSilenceTimerRef.current) {
+        clearTimeout(shortWordSilenceTimerRef.current);
       }
       if (recognitionRef.current) {
         try {
@@ -312,6 +324,10 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     if (countdownTimerRef.current) {
       clearInterval(countdownTimerRef.current);
     }
+    if (shortWordSilenceTimerRef.current) {
+      clearTimeout(shortWordSilenceTimerRef.current);
+      shortWordSilenceTimerRef.current = null;
+    }
     if (recognitionRef.current) {
       try { recognitionRef.current.abort(); } catch {}
     }
@@ -353,6 +369,7 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     setLastIsolationResult(null);
     setAudioRetryPrompt(null);
     latestTranscriptRef.current = '';
+    latestAlternativesRef.current = [];
     voiceDetectedDuringSessionRef.current = false;
     voiceFramesCountRef.current = 0;
     peakVoiceLevelRef.current = 0;
@@ -409,6 +426,10 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     if (countdownTimerRef.current) {
       clearInterval(countdownTimerRef.current);
     }
+    if (shortWordSilenceTimerRef.current) {
+      clearTimeout(shortWordSilenceTimerRef.current);
+      shortWordSilenceTimerRef.current = null;
+    }
 
     if (recognitionRef.current) {
       try {
@@ -423,11 +444,11 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
       return;
     }
 
-    // 1. If any transcript was captured during the 5s window, process it with strict scoring!
+    // 1. If any transcript was captured during the 5s window, process it with all alternatives!
     const capturedText = latestTranscriptRef.current || speechTranscript;
     if (capturedText && capturedText.trim().length > 0) {
       speechCapturedRef.current = true;
-      processSpokenAudio(capturedText.trim());
+      processSpokenAudio(capturedText.trim(), latestAlternativesRef.current);
       return;
     }
 
@@ -441,10 +462,35 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     const newAttemptCount = currentAttemptCountRef.current + 1;
     setAttemptCount(newAttemptCount);
     setSessionAttempted((prev) => prev + 1);
-    recordWordRotationOutcome(levelNumber, currentItem, false, activeChildId);
-    recordItemResult(levelNumber, currentItem.id, false);
 
-    if (wasVoiceActive) {
+    const isShortWord = currentText.trim().length <= 3;
+    const isLenient = isLenientBeginnerMode();
+    const isFirstShortWordMiss = isLenient && isShortWord && newAttemptCount === 1;
+
+    if (!isFirstShortWordMiss) {
+      recordWordRotationOutcome(levelNumber, currentItem, false, activeChildId);
+      recordItemResult(levelNumber, currentItem.id, false);
+    }
+
+    if (isFirstShortWordMiss) {
+      // Gentle retry prompt for short words on 1st attempt before marking wrong
+      setLastResult({
+        isRecognized: false,
+        clarityScore: wasVoiceActive ? 40 : 0,
+        isSuccess: false,
+        attemptNumber: newAttemptCount,
+        expectedText: currentText,
+        spokenText: wasVoiceActive
+          ? (language === 'en' ? '(Voice detected · Short word)' : '(आवाज़ दर्ज हुई)')
+          : (language === 'en' ? '(Mic missed short sound)' : '(माइक ने छोटी आवाज़ नहीं पकड़ी)'),
+        feedbackTextEn: 'Ek baar aur try karo! 😊',
+        feedbackTextHi: 'एक बार और ट्राई करो! 😊',
+        educationalTipEn: 'Tap Read Aloud and say this short word clearly.',
+        educationalTipHi: 'बटन दबाकर इस छोटे शब्द को एक बार फिर साफ बोलें।',
+        needsMorePractice: false,
+        isFirstShortWordMiss: true,
+      });
+    } else if (wasVoiceActive) {
       // Voice was heard but words were indistinct / unclear (strict: NO fake green tick!)
       const voiceHeardResult: ReadAttemptResult = {
         isRecognized: false,
@@ -504,34 +550,37 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     }
   };
 
-  // Start speech recognition with 5-second countdown timer and live microphone visualizer
+  // Start speech recognition with early start + ~1s silence grace for short words
   const handleStartRecording = () => {
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
-    setMicPermissionError(false);
-    setAudioRetryPrompt(null);
-    speechCapturedRef.current = false;
-    latestTranscriptRef.current = '';
-    voiceDetectedDuringSessionRef.current = false;
-    voiceFramesCountRef.current = 0;
-    peakVoiceLevelRef.current = 0;
-    lastVoiceActiveTimeRef.current = 0;
+    const isShortWord = currentText.trim().length <= 3;
 
     if (autoAdvanceTimerRef.current) {
       clearTimeout(autoAdvanceTimerRef.current);
     }
+    if (shortWordSilenceTimerRef.current) {
+      clearTimeout(shortWordSilenceTimerRef.current);
+      shortWordSilenceTimerRef.current = null;
+    }
 
-    // Immediately unlock AudioContext on user gesture
+    speechCapturedRef.current = false;
+    latestTranscriptRef.current = '';
+    latestAlternativesRef.current = [];
+    voiceDetectedDuringSessionRef.current = false;
+    voiceFramesCountRef.current = 0;
+    peakVoiceLevelRef.current = 0;
+    lastVoiceActiveTimeRef.current = 0;
+    recordingStartedAtRef.current = Date.now();
+    shortWordRetriedEndRef.current = false;
+
+    // Unlock AudioContext immediately on user gesture
     unlockAudioContext();
 
-    setIsRecording(true);
-    isRecordingRef.current = true;
-    setSpeechTranscript('');
-    setRecordingSecondsRemaining(5);
-
-    // 1. SYNCHRONOUSLY start SpeechRecognition in the direct user-gesture tick
-    if (SpeechRecognition) {
+    // Helper to create & start Web Speech recognition synchronously
+    const launchRecognition = () => {
+      if (!SpeechRecognition) return;
       try {
         if (recognitionRef.current) {
           try {
@@ -542,7 +591,7 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
         const recognition = new SpeechRecognition();
         recognitionRef.current = recognition;
         recognition.lang = language === 'hi' ? 'hi-IN' : 'en-IN';
-        // For single words / combinations: continuous=false delivers instant results on mobile Chrome
+        // For sentences/stories keep continuous=true; for short words keep single-utterance but guard early silence
         recognition.continuous = levelNumber >= 3;
         recognition.interimResults = true;
         recognition.maxAlternatives = 5;
@@ -553,10 +602,18 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
 
         recognition.onspeechstart = () => {
           voiceDetectedDuringSessionRef.current = true;
+          lastVoiceActiveTimeRef.current = Date.now();
         };
 
         recognition.onresult = (event: any) => {
           voiceDetectedDuringSessionRef.current = true;
+          lastVoiceActiveTimeRef.current = Date.now();
+
+          if (shortWordSilenceTimerRef.current) {
+            clearTimeout(shortWordSilenceTimerRef.current);
+            shortWordSilenceTimerRef.current = null;
+          }
+
           let bestTranscript = '';
           let highestSimilarity = 0;
           const alternativesList: string[] = [];
@@ -566,7 +623,7 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
             if (!res) continue;
             for (let a = 0; a < res.length; a++) {
               const altText = res[a]?.transcript?.trim();
-              if (altText) {
+              if (altText && !alternativesList.includes(altText)) {
                 alternativesList.push(altText);
               }
             }
@@ -576,37 +633,76 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
           }
 
           const cleanTarget = normalizeForCompare(currentText, language).toLowerCase();
+          const lenientOn = isLenientBeginnerMode();
+          let matchedWinningAlt: string | null = null;
 
-          // Evaluate all alternatives to find the most accurate match
+          // Evaluate ALL up to 5 alternatives to find exact/alias/phonetic/closest match
           for (const alt of alternativesList) {
             const cleanAlt = normalizeForCompare(alt, language).toLowerCase();
             const sim = wordSimilarity(cleanTarget, cleanAlt);
+
             if (cleanAlt === cleanTarget) {
               bestTranscript = alt;
               highestSimilarity = 1.0;
+              matchedWinningAlt = alt;
               break;
             }
+
+            if (lenientOn) {
+              const isAlias =
+                isHomophoneOrAliasMatch(currentText, alt) ||
+                isHomophoneOrAliasMatch(cleanTarget, cleanAlt);
+              const isShortLenientMatch =
+                isShortWord &&
+                (isAlias ||
+                  arePhoneticallyEquivalent(cleanTarget, cleanAlt) ||
+                  isSingleVowelDifferenceOnly(cleanTarget, cleanAlt));
+              if (isAlias || isShortLenientMatch) {
+                bestTranscript = alt;
+                highestSimilarity = Math.max(sim, 0.9);
+                matchedWinningAlt = alt;
+                break;
+              }
+            }
+
             if (sim > highestSimilarity) {
               highestSimilarity = sim;
               bestTranscript = alt;
             }
           }
 
+          if (alternativesList.length > 0) {
+            latestAlternativesRef.current = alternativesList;
+          }
+
           if (bestTranscript) {
             latestTranscriptRef.current = bestTranscript;
             setSpeechTranscript(bestTranscript);
 
-            // If genuine exact match or high accuracy, process immediately!
+            // If exact, lenient match, or high accuracy match, process immediately!
             const cleanBest = normalizeForCompare(bestTranscript, language).toLowerCase();
             const isExact = cleanBest === cleanTarget;
-            const isHighAccuracy = (cleanTarget.length >= 4 && highestSimilarity >= 0.85) || (levelNumber === 1 && highestSimilarity >= 0.80);
+            const isHighAccuracy =
+              (cleanTarget.length >= 4 && highestSimilarity >= 0.85) ||
+              (levelNumber === 1 && cleanTarget.length >= 4 && highestSimilarity >= 0.80);
 
-            if ((isExact || isHighAccuracy) && !speechCapturedRef.current) {
+            if ((matchedWinningAlt || isExact || isHighAccuracy) && !speechCapturedRef.current) {
               speechCapturedRef.current = true;
               if (countdownTimerRef.current) {
                 clearInterval(countdownTimerRef.current);
               }
-              processSpokenAudio(bestTranscript);
+              processSpokenAudio(matchedWinningAlt || bestTranscript, alternativesList);
+            } else if (isShortWord && !speechCapturedRef.current) {
+              // For short words, allow ~1 second (1050ms) of silence before ending if child pauses briefly
+              shortWordSilenceTimerRef.current = setTimeout(() => {
+                if (!speechCapturedRef.current && latestTranscriptRef.current && isRecordingRef.current) {
+                  speechCapturedRef.current = true;
+                  if (countdownTimerRef.current) {
+                    clearInterval(countdownTimerRef.current);
+                  }
+                  processSpokenAudio(latestTranscriptRef.current, latestAlternativesRef.current);
+                }
+              }, 1050);
             }
           }
         };
@@ -620,10 +716,47 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
 
         recognition.onend = () => {
           console.log('[ReadSessionView] SpeechRecognition onend');
-          // If not captured yet and we have a transcript, process it now
-          if (!speechCapturedRef.current && latestTranscriptRef.current) {
+          if (speechCapturedRef.current || !isRecordingRef.current) return;
+
+          const elapsedSinceStart = Date.now() - recordingStartedAtRef.current;
+          const silenceSinceLastVoice =
+            lastVoiceActiveTimeRef.current > 0
+              ? Date.now() - lastVoiceActiveTimeRef.current
+              : 1050;
+
+          if (isShortWord) {
+            // Do NOT stop on first short silence for short words: wait ~1s of silence or re-arm once if empty & early
+            if (latestTranscriptRef.current) {
+              const remainingSilenceMs = Math.max(0, 1000 - silenceSinceLastVoice);
+              if (remainingSilenceMs <= 50) {
+                speechCapturedRef.current = true;
+                processSpokenAudio(latestTranscriptRef.current, latestAlternativesRef.current);
+              } else {
+                if (shortWordSilenceTimerRef.current) {
+                  clearTimeout(shortWordSilenceTimerRef.current);
+                }
+                shortWordSilenceTimerRef.current = setTimeout(() => {
+                  if (!speechCapturedRef.current && latestTranscriptRef.current && isRecordingRef.current) {
+                    speechCapturedRef.current = true;
+                    if (countdownTimerRef.current) {
+                      clearInterval(countdownTimerRef.current);
+                    }
+                    processSpokenAudio(latestTranscriptRef.current, latestAlternativesRef.current);
+                  }
+                }, remainingSilenceMs);
+              }
+            } else if (!shortWordRetriedEndRef.current && elapsedSinceStart < 3200) {
+              // No transcript yet and ended early on initial brief silence — re-arm once cleanly
+              shortWordRetriedEndRef.current = true;
+              setTimeout(() => {
+                if (isRecordingRef.current && !speechCapturedRef.current) {
+                  launchRecognition();
+                }
+              }, 60);
+            }
+          } else if (latestTranscriptRef.current) {
             speechCapturedRef.current = true;
-            processSpokenAudio(latestTranscriptRef.current);
+            processSpokenAudio(latestTranscriptRef.current, latestAlternativesRef.current);
           }
         };
 
@@ -631,7 +764,17 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
       } catch (e) {
         console.warn('[ReadSessionView] SpeechRecognition.start threw:', e);
       }
-    }
+    };
+
+    // 1. SYNCHRONOUSLY start SpeechRecognition FIRST on user tap (starts slightly earlier for short words)
+    launchRecognition();
+
+    setMicPermissionError(false);
+    setAudioRetryPrompt(null);
+    setIsRecording(true);
+    isRecordingRef.current = true;
+    setSpeechTranscript('');
+    setRecordingSecondsRemaining(5);
 
     // 2. Start 5-second Countdown Interval
     if (countdownTimerRef.current) {
@@ -639,15 +782,20 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     }
     const startTime = Date.now();
     countdownTimerRef.current = setInterval(() => {
-      const elapsed = Math.floor((Date.now() - startTime) / 1000);
+      const elapsedMs = Date.now() - startTime;
+      const elapsed = Math.floor(elapsedMs / 1000);
       const remaining = Math.max(0, 5 - elapsed);
       setRecordingSecondsRemaining(remaining);
 
-      // If speech finished and user was silent for >= 1.2s with captured transcript:
+      // Silence threshold: wait at least ~1.1s of silence (and >= 1.5s elapsed for short words) before ending
+      const minElapsedBeforeAutoEnd = isShortWord ? 1500 : 1200;
+      const silenceWaitMs = isShortWord ? 1050 : 1200;
+
       if (
+        elapsedMs >= minElapsedBeforeAutoEnd &&
         voiceFramesCountRef.current >= 3 &&
         lastVoiceActiveTimeRef.current > 0 &&
-        Date.now() - lastVoiceActiveTimeRef.current >= 1200 &&
+        Date.now() - lastVoiceActiveTimeRef.current >= silenceWaitMs &&
         latestTranscriptRef.current &&
         !speechCapturedRef.current
       ) {
@@ -668,6 +816,10 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     stopAudioVisualizer();
     if (countdownTimerRef.current) {
       clearInterval(countdownTimerRef.current);
+    }
+    if (shortWordSilenceTimerRef.current) {
+      clearTimeout(shortWordSilenceTimerRef.current);
+      shortWordSilenceTimerRef.current = null;
     }
     if (recognitionRef.current) {
       try {
@@ -709,18 +861,25 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
       isRecordingRef.current = false;
       const spoken = currentText;
       setSpeechTranscript(spoken);
-      processSpokenAudio(spoken);
+      processSpokenAudio(spoken, [spoken]);
     }, 1500);
   };
 
-  // Process and analyze child reading (0% clarity rule strictly enforced)
-  const processSpokenAudio = async (spoken: string) => {
+  // Process and analyze child reading (with 5 alternatives + 2-attempt grace for short words + mismatch log)
+  const processSpokenAudio = async (spoken: string, alternatives: string[] = []) => {
     stopAudioVisualizer();
     if (countdownTimerRef.current) {
       clearInterval(countdownTimerRef.current);
     }
+    if (shortWordSilenceTimerRef.current) {
+      clearTimeout(shortWordSilenceTimerRef.current);
+      shortWordSilenceTimerRef.current = null;
+    }
     setIsRecording(false);
     isRecordingRef.current = false;
+
+    const allAlternatives =
+      alternatives.length > 0 ? alternatives : latestAlternativesRef.current;
 
     // Increment attempt count on every attempt (even 0% clarity)
     const newAttemptCount = currentAttemptCountRef.current + 1;
@@ -744,7 +903,8 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
       currentText,
       isolationResult.deduplicatedTranscript || spoken,
       newAttemptCount,
-      language
+      language,
+      allAlternatives
     );
 
     // If 3 attempts completed, show clear Next unlock message
@@ -755,15 +915,24 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
 
     setLastResult(result);
 
-    // Save outcome in rotation engine (3-in-a-row mastery + spaced repetition + last 30 ring buffer)
-    recordWordRotationOutcome(levelNumber, currentItem, result.isSuccess, activeChildId);
+    // For short words in lenient mode: give 2 attempts before marking wrong or logging mismatch
+    if (!result.isFirstShortWordMiss) {
+      // Save outcome in rotation engine (3-in-a-row mastery + spaced repetition + last 30 ring buffer)
+      recordWordRotationOutcome(levelNumber, currentItem, result.isSuccess, activeChildId);
 
-    // Save result in progress engine
-    recordItemResult(levelNumber, currentItem.id, result.isSuccess);
+      // Save result in progress engine
+      recordItemResult(levelNumber, currentItem.id, result.isSuccess);
 
-    // Call AI Adaptive Reading Engine to update child-specific word difficulty
-    if (levelNumber === 1 && currentItem.word) {
-      recordAdaptiveAttemptResult(currentItem, result.isSuccess, isolationResult.deduplicatedTranscript || spoken);
+      // Call AI Adaptive Reading Engine to update child-specific word difficulty
+      if (levelNumber === 1 && currentItem.word) {
+        recordAdaptiveAttemptResult(currentItem, result.isSuccess, result.spokenText || spoken);
+      }
+
+      // Log mismatch whenever a word is marked wrong with heard alternatives
+      if (!result.isSuccess) {
+        const heardList = allAlternatives.length > 0 ? allAlternatives : [spoken];
+        recordWordMismatch(currentText, heardList);
+      }
     }
 
     if (result.isSuccess) {
@@ -991,6 +1160,8 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
             <div className={`w-full p-4 rounded-2xl border text-left space-y-2 animate-in fade-in ${
               lastResult.isSuccess
                 ? 'bg-emerald-50 border-emerald-300 text-emerald-950 shadow-xs'
+                : lastResult.isFirstShortWordMiss
+                ? 'bg-sky-50 border-sky-200 text-sky-950 shadow-xs'
                 : attemptCount >= 3
                 ? 'bg-indigo-50 border-indigo-300 text-indigo-950 shadow-xs'
                 : 'bg-amber-50 border-amber-200 text-amber-950 shadow-xs'
@@ -1002,7 +1173,7 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
                   ) : attemptCount >= 3 ? (
                     <Award className="w-5 h-5 text-indigo-600" />
                   ) : (
-                    <Activity className="w-5 h-5 text-amber-600" />
+                    <Activity className={`w-5 h-5 ${lastResult.isFirstShortWordMiss ? 'text-sky-600' : 'text-amber-600'}`} />
                   )}
                   <span>
                     {language === 'en' ? lastResult.feedbackTextEn : lastResult.feedbackTextHi}
@@ -1013,6 +1184,8 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
                   <span className={`text-xs font-mono font-black px-2.5 py-0.5 rounded-full shadow-2xs border ${
                     lastResult.isSuccess
                       ? 'bg-emerald-600 text-white border-emerald-600'
+                      : lastResult.isFirstShortWordMiss
+                      ? 'bg-sky-100 text-sky-800 border-sky-200'
                       : lastResult.clarityScore === 0
                       ? 'bg-rose-100 text-rose-800 border-rose-200'
                       : 'bg-white text-slate-800 border-slate-200'
@@ -1028,6 +1201,8 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
                 <span className="font-bold">
                   {lastResult.isSuccess
                     ? '✓ Green Tick (Next Available)'
+                    : lastResult.isFirstShortWordMiss
+                    ? (language === 'en' ? '1 more try before wrong' : 'गलत से पहले १ और मौका')
                     : attemptCount >= 3
                     ? '3 Attempts Done (Next Unlocked)'
                     : `Attempt ${attemptCount} of 3 Registered`}
@@ -1105,6 +1280,7 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
             {[1, 2, 3].map((dot) => {
               const isAttempted = attemptCount >= dot;
               const isSuccessDot = isAttempted && lastResult?.isSuccess;
+              const isGentleDot = isAttempted && dot === 1 && lastResult?.isFirstShortWordMiss;
               return (
                 <span
                   key={dot}
@@ -1112,6 +1288,8 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
                     isAttempted
                       ? isSuccessDot
                         ? 'bg-emerald-400 ring-2 ring-emerald-300 shadow-md shadow-emerald-400/50 scale-110'
+                        : isGentleDot
+                        ? 'bg-amber-400 ring-2 ring-amber-300 shadow-md shadow-amber-400/50 scale-110'
                         : 'bg-rose-500 ring-2 ring-rose-400 shadow-md shadow-rose-500/50 scale-110'
                       : 'bg-white/20'
                   }`}
