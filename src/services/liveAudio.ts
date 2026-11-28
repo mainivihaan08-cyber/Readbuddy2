@@ -1,7 +1,4 @@
-/**
- * Client service for real-time voice conversations with gemini-3.8-live
- * with automatic Browser Speech Companion fallback for static hosts (GitHub Pages).
- */
+import { getIndianVoice } from './speech';
 
 export interface LiveVoiceCallbacks {
   onStatusChange?: (status: 'disconnected' | 'connecting' | 'connected' | 'speaking' | 'listening') => void;
@@ -230,14 +227,13 @@ export class LiveVoiceSession {
 
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.95;
-    utterance.pitch = 1.1;
+    utterance.lang = 'en-IN';
+    utterance.rate = 0.9;
+    utterance.pitch = 1.0;
 
-    // Pick English/Hindi friendly voice if available
-    const voices = window.speechSynthesis.getVoices();
-    const friendlyVoice = voices.find((v) => v.lang.includes('en') || v.lang.includes('hi'));
-    if (friendlyVoice) {
-      utterance.voice = friendlyVoice;
+    const indianVoice = getIndianVoice('en');
+    if (indianVoice) {
+      utterance.voice = indianVoice;
     }
 
     utterance.onend = () => {

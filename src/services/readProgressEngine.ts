@@ -17,6 +17,7 @@ import {
 } from './soundAnalysis';
 import { addStars, isLenientBeginnerMode } from './storage';
 import { isHomophoneOrAliasMatch } from '../data/homophones';
+import { matchesIndianAccent, isIndianAccentToleranceEnabled } from '../data/indianAccentRules';
 import { ReadWordItem } from '../data/readModuleData';
 import { analyzeRepeatedWordArtifacts } from './smartVoiceIsolationEngine';
 import {
@@ -377,6 +378,12 @@ export function analyzeReadingAttempt(
       (isHomophoneOrAliasMatch(expectedText, effectiveSpoken) ||
         isHomophoneOrAliasMatch(cleanExp, cleanSpk));
 
+    // Indian English accent tolerance match
+    const isIndianAccent =
+      cleanExp.length > 0 &&
+      cleanSpk.length > 0 &&
+      matchesIndianAccent(cleanExp, cleanSpk);
+
     // Detect genuine child articulation substitutions (e.g. 'r' -> 'w' in rabbit -> wabbit)
     const sub = detectSubstitution(cleanExp, cleanSpk, language);
     const isPhoneticSubstitution = !!(sub && similarity >= 0.75);
@@ -393,6 +400,7 @@ export function analyzeReadingAttempt(
     const isRecognized =
       isExact ||
       isAlias ||
+      isIndianAccent ||
       isPhoneticMatch ||
       isVowelOnlyDiff ||
       isPhoneticSubstitution ||
@@ -403,14 +411,14 @@ export function analyzeReadingAttempt(
         similarity >= 0.65);
 
     const clarityScore =
-      isExact || isAlias
+      isExact || isAlias || isIndianAccent
         ? 100
         : isPhoneticMatch || isVowelOnlyDiff
         ? Math.max(85, Math.round(similarity * 100))
         : Math.round(similarity * 100);
 
     let isSuccess = false;
-    if (isExact || isAlias) {
+    if (isExact || isAlias || isIndianAccent) {
       isSuccess = true;
     } else if (cleanExp.length <= 3) {
       if (isLenient) {
@@ -432,7 +440,7 @@ export function analyzeReadingAttempt(
       bestSpokenDisplay = cand;
       bestSimilarity = Math.max(bestSimilarity, similarity);
       bestClarityScore = clarityScore;
-      bestIsExact = isExact || isAlias;
+      bestIsExact = isExact || isAlias || isIndianAccent;
       bestIsPhoneticSub = isPhoneticSubstitution;
       bestIsRecognized = true;
       bestIsSuccess = true;

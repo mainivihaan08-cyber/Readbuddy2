@@ -12,6 +12,7 @@
 
 import { AppLanguage } from '../types';
 import { cleanWord, wordSimilarity, normalizeForCompare } from './soundAnalysis';
+import { matchesIndianAccent } from '../data/indianAccentRules';
 
 export type EnvironmentNoiseClass = 'CLEAN' | 'MODERATE_NOISE' | 'HIGH_NOISE' | 'SPEECH_NOT_RELIABLY_DETECTED';
 
@@ -594,7 +595,8 @@ export async function evaluateChildReadingAttemptWithAudioIsolation(params: {
   const cleanExp = normalizeForCompare(params.targetText, lang).toLowerCase();
   const cleanSpk = normalizeForCompare(deduplicatedTranscript, lang).toLowerCase();
 
-  const isExact = cleanExp.length > 0 && cleanSpk.length > 0 && cleanExp === cleanSpk;
+  const isAccentMatch = lang === 'en' && matchesIndianAccent(cleanExp, cleanSpk);
+  const isExact = (cleanExp.length > 0 && cleanSpk.length > 0 && cleanExp === cleanSpk) || isAccentMatch;
   const similarity = wordSimilarity(cleanExp, cleanSpk);
   const isRecognized = isExact || similarity >= 0.70 || (cleanExp.length >= 4 && cleanSpk.length >= 4 && (cleanExp.includes(cleanSpk) || cleanSpk.includes(cleanExp)) && similarity >= 0.65);
 

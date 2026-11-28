@@ -53,7 +53,7 @@ app.post('/api/transcribe', async (req, res) => {
             },
           },
           {
-            text: 'Transcribe the spoken audio verbatim. Preserve spoken words, false starts, and repetitions without adding conversational commentary.',
+            text: 'Transcribe the spoken audio verbatim. The speaker is an Indian student speaking Indian English or Hindi. Preserve spoken words, false starts, and repetitions without adding conversational commentary.',
           },
         ],
       },
@@ -147,6 +147,7 @@ Adhere strictly to all Core Rules:
 6. Do not say that a speaker "is nervous", "is insecure", etc. Instead describe observable audio characteristics.
 7. Distinguish clearly between: Observable fact, Interpretation, Recommendation.
 8. For visual attributes (eye contact, facial expressions, hand gestures, posture), explicitly write: "Not assessable from audio."
+9. The child is a Hindi-medium Indian student. Accept Indian English accent as correct. Judge only whether the intended word was said, not whether it sounds American or British.
 `;
 
     parts.push({ text: promptText });
@@ -200,10 +201,10 @@ liveWss.on('connection', async (clientWs) => {
       config: {
         responseModalities: [Modality.AUDIO],
         speechConfig: {
-          voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Puck' } },
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Aoede' } },
         },
         systemInstruction:
-          'You are Buddy, the friendly and supportive AI robot reading coach in ReadBuddy for CBSE Class 6 children. Speak warmly, clearly, and concisely. Keep answers encouraging, bite-sized (1-3 sentences), and fun. Help children with pronunciation, reading confidence, vocabulary, and storytelling.',
+          'You are Buddy, the friendly and supportive AI reading teacher in ReadBuddy for Indian school children. Speak in a clear, neutral Indian English accent, like a friendly Indian school teacher. Speak slowly and clearly, each word distinctly. Choose a calm, encouraging tone. The child is a Hindi-medium Indian student. Accept Indian English accent as correct. Judge only whether the intended word was said, not whether it sounds American or British. Keep answers encouraging, bite-sized (1-3 sentences), and fun.',
       },
       callbacks: {
         onmessage: (message: LiveServerMessage) => {

@@ -467,6 +467,7 @@ export interface AppSettings {
   saveVoiceRecording: boolean;
   notificationsEnabled: boolean;
   lenientBeginnerMode: boolean;
+  indianAccentTolerance: boolean;
 }
 
 export function getAppSettings(): AppSettings {
@@ -474,11 +475,13 @@ export function getAppSettings(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     const directVoice = localStorage.getItem('readbuddy_save_voice_recording');
     const directLenient = localStorage.getItem('readbuddy_lenient_beginner_mode');
+    const directAccent = localStorage.getItem('readbuddy_indian_accent_tolerance');
     const defaultSettings: AppSettings = {
       animationsEnabled: true,
       saveVoiceRecording: directVoice === 'true',
       notificationsEnabled: localStorage.getItem('readbuddy_notifications_enabled') !== 'false',
       lenientBeginnerMode: directLenient !== 'false',
+      indianAccentTolerance: directAccent !== 'false',
     };
     if (!raw) return defaultSettings;
     const parsed = JSON.parse(raw);
@@ -490,8 +493,13 @@ export function getAppSettings(): AppSettings {
         directLenient !== null
           ? directLenient !== 'false'
           : parsed.lenientBeginnerMode !== false,
+      indianAccentTolerance:
+        directAccent !== null
+          ? directAccent !== 'false'
+          : parsed.indianAccentTolerance !== false,
       ...parsed,
       ...(directLenient !== null ? { lenientBeginnerMode: directLenient !== 'false' } : {}),
+      ...(directAccent !== null ? { indianAccentTolerance: directAccent !== 'false' } : {}),
     };
   } catch {
     return {
@@ -499,12 +507,17 @@ export function getAppSettings(): AppSettings {
       saveVoiceRecording: false,
       notificationsEnabled: true,
       lenientBeginnerMode: true,
+      indianAccentTolerance: true,
     };
   }
 }
 
 export function isLenientBeginnerMode(): boolean {
   return getAppSettings().lenientBeginnerMode !== false;
+}
+
+export function isIndianAccentToleranceEnabled(): boolean {
+  return getAppSettings().indianAccentTolerance !== false;
 }
 
 export function saveAppSettings(settings: Partial<AppSettings>): AppSettings {
@@ -521,6 +534,9 @@ export function saveAppSettings(settings: Partial<AppSettings>): AppSettings {
     if (settings.lenientBeginnerMode !== undefined) {
       localStorage.setItem('readbuddy_lenient_beginner_mode', String(settings.lenientBeginnerMode));
     }
+    if (settings.indianAccentTolerance !== undefined) {
+      localStorage.setItem('readbuddy_indian_accent_tolerance', String(settings.indianAccentTolerance));
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('readbuddy_settings_changed'));
     }
@@ -531,6 +547,7 @@ export function saveAppSettings(settings: Partial<AppSettings>): AppSettings {
       saveVoiceRecording: false,
       notificationsEnabled: true,
       lenientBeginnerMode: true,
+      indianAccentTolerance: true,
     };
   }
 }

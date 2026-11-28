@@ -1,4 +1,5 @@
 import { AppLanguage, WordAnalysis, WordStatus } from '../types';
+import { matchesIndianAccent } from '../data/indianAccentRules';
 
 /**
  * Common articulation patterns for speech clarity in children
@@ -420,10 +421,11 @@ export function analyzeSpokenText(
       const exp = expectedNorm[i - 1];
       const spk = spokenNorm[j - 1];
       const sim = wordSimilarity(exp, spk);
+      const isAccentMatch = lang === 'en' && matchesIndianAccent(exp, spk);
 
       let matchScore = 0;
-      if (sim >= 0.82) {
-        matchScore = 2.0 * sim;
+      if (sim >= 0.82 || isAccentMatch) {
+        matchScore = 2.0 * Math.max(sim, 0.95);
       } else if (sim >= 0.4) {
         matchScore = 0.8 * sim;
       } else {
@@ -448,9 +450,10 @@ export function analyzeSpokenText(
       const exp = expectedNorm[i - 1];
       const spk = spokenNorm[j - 1];
       const sim = wordSimilarity(exp, spk);
+      const isAccentMatch = lang === 'en' && matchesIndianAccent(exp, spk);
       let matchScore = 0;
-      if (sim >= 0.82) {
-        matchScore = 2.0 * sim;
+      if (sim >= 0.82 || isAccentMatch) {
+        matchScore = 2.0 * Math.max(sim, 0.95);
       } else if (sim >= 0.4) {
         matchScore = 0.8 * sim;
       } else {
@@ -495,8 +498,9 @@ export function analyzeSpokenText(
       const expNorm = expectedNorm[k];
       const spkNorm = spokenNorm[spkIdx];
       const sim = wordSimilarity(expNorm, spkNorm);
+      const isAccentMatch = lang === 'en' && matchesIndianAccent(expNorm, spkNorm);
 
-      if (sim >= 0.82) {
+      if (sim >= 0.82 || isAccentMatch) {
         results.push({
           expected: rawWord,
           cleaned,
@@ -504,7 +508,7 @@ export function analyzeSpokenText(
           spoken: rawSpoken,
           syllables: customSyllables,
           alignmentType: 'matched',
-          similarity: Math.round(sim * 100) / 100,
+          similarity: isAccentMatch ? Math.max(sim, 0.95) : Math.round(sim * 100) / 100,
         });
       } else {
         const sub = detectSubstitution(cleanWord(rawWord, lang), cleanWord(rawSpoken, lang), lang);

@@ -193,6 +193,7 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
   const [saveVoiceRecording, setSaveVoiceRecording] = useState(() => getAppSettings().saveVoiceRecording);
   const [notificationsOn, setNotificationsOn] = useState(() => getAppSettings().notificationsEnabled);
   const [lenientBeginnerMode, setLenientBeginnerMode] = useState(() => getAppSettings().lenientBeginnerMode);
+  const [indianAccentTolerance, setIndianAccentTolerance] = useState(() => getAppSettings().indianAccentTolerance);
   const [settingsSavedMessage, setSettingsSavedMessage] = useState(false);
 
   // Custom Parent Rewards / Gifts states
@@ -512,6 +513,7 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
       saveVoiceRecording,
       notificationsEnabled: notificationsOn,
       lenientBeginnerMode,
+      indianAccentTolerance,
     });
 
     if (newPin.trim().length === 4) {
@@ -2954,6 +2956,40 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
                     <span
                       className={`block w-5 h-5 bg-white rounded-full shadow-md transform transition-transform ${
                         lenientBeginnerMode ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Accent: Indian English (default) Toggle */}
+                <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div className="pr-3">
+                    <span className="block text-xs font-bold text-slate-900">
+                      {language === 'en'
+                        ? 'Accent: Indian English (default)'
+                        : 'भारतीय उच्चारण अनुकूलता (Indian English Accent - डिफ़ॉल्ट)'}
+                    </span>
+                    <span className="block text-[11px] text-slate-600 mt-0.5">
+                      {language === 'en'
+                        ? 'Accepts natural Indian English variations (v/w, th as t/d, short/long vowels, rolled r, cat/cut) so pronunciation isn\'t penalized unfairly. Turn OFF for strict native English.'
+                        : 'स्वाभाविक भारतीय अंग्रेजी उच्चारण (जैसे v/w, th को t/d, लघु/दीर्घ स्वर, cat/cut) को सही मानता है ताकि बच्चे का आत्मविश्वास बना रहे।'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextVal = !indianAccentTolerance;
+                      setIndianAccentTolerance(nextVal);
+                      saveAppSettings({ indianAccentTolerance: nextVal });
+                    }}
+                    className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
+                      indianAccentTolerance ? 'bg-indigo-600' : 'bg-slate-300'
+                    }`}
+                    title={indianAccentTolerance ? 'Turn Indian English accent tolerance off (strict)' : 'Turn Indian English accent tolerance on'}
+                  >
+                    <span
+                      className={`block w-5 h-5 bg-white rounded-full shadow-md transform transition-transform ${
+                        indianAccentTolerance ? 'translate-x-6' : 'translate-x-1'
                       }`}
                     />
                   </button>

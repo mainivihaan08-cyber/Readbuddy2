@@ -775,7 +775,90 @@ export class SpeechRecognizer {
 }
 
 /**
+ * Indian English Voice Selection & Cache
+ * Listens for voiceschanged event and prioritizes Indian English voices:
+ * Google English India, Neerja, Heera, Ravi, India, etc.
+ * Gracefully falls back to default browser voice if none available.
+ */
+let cachedVoices: SpeechSynthesisVoice[] = [];
+let voicesLoaded = false;
+
+function loadVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return [];
+  }
+  const voices = window.speechSynthesis.getVoices();
+  if (voices && voices.length > 0) {
+    cachedVoices = voices;
+    voicesLoaded = true;
+  }
+  return cachedVoices;
+}
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  loadVoices();
+  window.speechSynthesis.onvoiceschanged = () => {
+    loadVoices();
+  };
+}
+
+/**
+ * Returns an Indian voice (en-IN or hi-IN), prioritizing friendly Indian school teacher voices.
+ * If no en-IN voice exists, returns null so the system falls back to the default voice safely.
+ */
+export function getIndianVoice(lang: AppLanguage = 'en'): SpeechSynthesisVoice | null {
+  const voices = loadVoices();
+  if (!voices || voices.length === 0) return null;
+
+  if (lang === 'hi') {
+    const hiVoice = voices.find((v) => {
+      const code = (v.lang || '').toLowerCase().replace(/_/g, '-');
+      return code === 'hi-in' || code.startsWith('hi');
+    });
+    return hiVoice || null;
+  }
+
+  // English (India)
+  const enInVoices = voices.filter((v) => {
+    const code = (v.lang || '').toLowerCase().replace(/_/g, '-');
+    return code === 'en-in';
+  });
+
+  const preferredNames = [
+    'google english india',
+    'neerja',
+    'heera',
+    'ravi',
+    'india',
+    'kiran',
+    'prabhat',
+    'veena',
+    'kalpana',
+  ];
+
+  // 1. Check preferred Indian voice names among en-IN voices
+  for (const name of preferredNames) {
+    const found = enInVoices.find((v) => (v.name || '').toLowerCase().includes(name));
+    if (found) return found;
+  }
+
+  // 2. Any en-IN voice
+  if (enInVoices.length > 0) {
+    return enInVoices[0];
+  }
+
+  // 3. Any voice mentioning 'India' in its name
+  const anyIndiaVoice = voices.find((v) => (v.name || '').toLowerCase().includes('india'));
+  if (anyIndiaVoice) return anyIndiaVoice;
+
+  // Gracefully fallback to default voice (null) without errors
+  return null;
+}
+
+/**
  * Text-to-Speech Synthesizer
+ * Uses Indian English ('en-IN') or Hindi ('hi-IN') with calibrated speeds:
+ * Normal (0.9) and Slow (0.65)
  */
 export function speakWord(
   text: string,
@@ -788,19 +871,19 @@ export function speakWord(
     return;
   }
 
-  window.speechSynthesis.cancel(); // Stop any pending speech
+  try {
+    window.speechSynthesis.cancel(); // Stop any pending speech
+  } catch {}
 
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
-  utterance.rate = speed === 'slow' ? 0.6 : 0.95;
-  utterance.pitch = 1.05; // Slightly cheerful, gentle tone for kids
+  utterance.rate = speed === 'slow' ? 0.65 : 0.9;
+  utterance.pitch = 1.0;
 
-  // Pick suitable voice if available
-  const voices = window.speechSynthesis.getVoices();
-  const targetCode = lang === 'hi' ? 'hi' : 'en';
-  const matchingVoice = voices.find(v => v.lang.startsWith(targetCode));
-  if (matchingVoice) {
-    utterance.voice = matchingVoice;
+  // Pick suitable Indian voice if available, otherwise browser uses default voice without error
+  const indianVoice = getIndianVoice(lang);
+  if (indianVoice) {
+    utterance.voice = indianVoice;
   }
 
   if (onEnd) {

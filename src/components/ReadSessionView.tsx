@@ -54,6 +54,7 @@ import { MouthGuideView } from './MouthGuideView';
 import { detectFirstDifficultSound } from '../data/mouthGuideData';
 import { getActiveChildId, isLenientBeginnerMode } from '../services/storage';
 import { isHomophoneOrAliasMatch } from '../data/homophones';
+import { matchesIndianAccent } from '../data/indianAccentRules';
 import { recordWordMismatch } from '../services/wordMismatchLog';
 import {
   buildSmartSessionQueue,
@@ -164,6 +165,7 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
   const [audioRetryPrompt, setAudioRetryPrompt] = useState<{ messageEn: string; messageHi: string } | null>(null);
   const [audioRetryCount, setAudioRetryCount] = useState(0);
   const [mouthGuideSoundId, setMouthGuideSoundId] = useState<string | null>(null);
+  const [speechSpeed, setSpeechSpeed] = useState<'normal' | 'slow'>('normal');
 
   // Live microphone audio signal visualizer state
   const [activeAudioStream, setActiveAudioStream] = useState<MediaStream | null>(null);
@@ -415,8 +417,8 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     }
   };
 
-  // Play audio pronunciation
-  const handlePlayAudio = (rate: 'normal' | 'slow' = 'normal') => {
+  // Play audio pronunciation with Indian English voice and requested speed
+  const handlePlayAudio = (rate: 'normal' | 'slow' = speechSpeed) => {
     speakWord(currentText, 'en', rate);
   };
 
@@ -636,12 +638,20 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
           const lenientOn = isLenientBeginnerMode();
           let matchedWinningAlt: string | null = null;
 
-          // Evaluate ALL up to 5 alternatives to find exact/alias/phonetic/closest match
+          // Evaluate ALL up to 5 alternatives to find exact/alias/Indian accent/phonetic/closest match
           for (const alt of alternativesList) {
             const cleanAlt = normalizeForCompare(alt, language).toLowerCase();
             const sim = wordSimilarity(cleanTarget, cleanAlt);
 
             if (cleanAlt === cleanTarget) {
+              bestTranscript = alt;
+              highestSimilarity = 1.0;
+              matchedWinningAlt = alt;
+              break;
+            }
+
+            // Indian accent tolerance match
+            if (matchesIndianAccent(cleanTarget, cleanAlt)) {
               bestTranscript = alt;
               highestSimilarity = 1.0;
               matchedWinningAlt = alt;
@@ -679,9 +689,9 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
             latestTranscriptRef.current = bestTranscript;
             setSpeechTranscript(bestTranscript);
 
-            // If exact, lenient match, or high accuracy match, process immediately!
+            // If exact, Indian accent match, lenient match, or high accuracy match, process immediately!
             const cleanBest = normalizeForCompare(bestTranscript, language).toLowerCase();
-            const isExact = cleanBest === cleanTarget;
+            const isExact = cleanBest === cleanTarget || matchesIndianAccent(cleanTarget, cleanBest);
             const isHighAccuracy =
               (cleanTarget.length >= 4 && highestSimilarity >= 0.85) ||
               (levelNumber === 1 && cleanTarget.length >= 4 && highestSimilarity >= 0.80);
@@ -1087,23 +1097,45 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
             </div>
           )}
 
-          {/* Audio Listen Buttons */}
+          {/* Audio Listen Buttons & Speed Controls */}
           <div className="flex items-center justify-center gap-2 pt-1">
             <button
-              onClick={() => handlePlayAudio('normal')}
-              className="px-4 py-2 rounded-2xl bg-slate-100 hover:bg-indigo-50 text-slate-800 hover:text-indigo-600 text-xs font-bold flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
+              onClick={() => handlePlayAudio(speechSpeed)}
+              className="px-4 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 transition active:scale-95 cursor-pointer shadow-sm shadow-indigo-200"
             >
-              <Volume2 className="w-4 h-4 text-indigo-600" />
+              <Volume2 className="w-4 h-4 text-white" />
               <span>{language === 'en' ? 'Listen' : 'उच्चारण सुनें'}</span>
             </button>
 
             <button
-              onClick={() => handlePlayAudio('slow')}
-              className="px-3 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold flex items-center gap-1 transition active:scale-95 cursor-pointer"
-              title="Slow audio"
+              onClick={() => {
+                setSpeechSpeed('normal');
+                handlePlayAudio('normal');
+              }}
+              className={`px-3 py-2 rounded-2xl text-xs font-bold flex items-center gap-1 transition active:scale-95 cursor-pointer border ${
+                speechSpeed === 'normal'
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-300 font-extrabold shadow-2xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-transparent'
+              }`}
+              title="Normal speed: 0.9x"
+            >
+              <span>Normal (0.9)</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setSpeechSpeed('slow');
+                handlePlayAudio('slow');
+              }}
+              className={`px-3 py-2 rounded-2xl text-xs font-bold flex items-center gap-1 transition active:scale-95 cursor-pointer border ${
+                speechSpeed === 'slow'
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-300 font-extrabold shadow-2xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-transparent'
+              }`}
+              title="Slow speed: 0.65x"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>{language === 'en' ? 'Slow' : 'धीमा'}</span>
+              <span>Slow (0.65)</span>
             </button>
           </div>
 
