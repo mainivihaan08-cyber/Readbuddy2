@@ -4,8 +4,9 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { GoogleGenAI, LiveServerMessage, Modality, Type } from '@google/genai';
+import { GoogleGenAI, LiveServerMessage, Modality, Type, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
+import { parseSourcePageText } from './src/services/pageContentExtractor.js';
 
 dotenv.config();
 
@@ -263,35 +264,64 @@ liveWss.on('connection', async (clientWs) => {
   }
 });
 
-// Book page OCR & segmentation with multi-model fallback (gemini-3.8-flash -> gemini-3.1-flash-lite -> gemini-flash-latest)
+// Book page OCR & exact source extraction with multi-model fallback (gemini-3.8-flash -> gemini-3.1-flash-lite -> gemini-flash-latest)
 app.post('/api/parse-book-page', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
 
   try {
-    const { imageData, language = 'en', chapterName = '' } = req.body;
+    const { imageData, language = 'en', chapterName = '', pageNumber = 1 } = req.body;
     if (!imageData) {
       return res.status(400).json({ error: 'Missing imageData parameter' });
     }
 
     // Dynamic mimeType detection
     let mimeType = 'image/jpeg';
-    const match = imageData.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,/);
+    const match = imageData.match(/^data:([a-zA-Z0-9+.-]+\/[a-zA-Z0-9+.-]+);base64,/);
     if (match) {
       mimeType = match[1];
     }
-    const base64Data = imageData.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    const base64Data = imageData.replace(/^data:[a-zA-Z0-9+.-]+\/[a-zA-Z0-9+.-]+;base64,/, '');
 
-    const promptText = `Thoroughly analyze and read this children's textbook page in ${
-      language === 'hi' ? 'Hindi' : 'English'
-    }${chapterName ? ` (Chapter: "${chapterName}")` : ''}. Extract MAXIMUM words and content across all sections of the page:
-1. words: Extract an extensive, rich list of ALL unique vocabulary words from across the whole page (aim for 25 to 60 words, strictly 1 clean word per item, no punctuation). Include all key nouns, verbs, adjectives, and adverbs from the entire page.
-2. twoWordPhrases: Extract natural, meaningful 2-word phrases/collocations from the page (aim for 10 to 20 phrases, strictly 2 words per item).
-3. lines: Extract several complete, engaging sentence lines from the page (aim for 5 to 10 complete sentences).
-4. paragraphs: Extract all readable story paragraphs or key story passages from the page (aim for 2 to 5 paragraphs, 2-4 sentences each).
-
-All outputs must be in ${
+    const promptText = `You are a precision Optical Character Recognition (OCR) and layout-aware document transcription engine.
+Transcribe all visible printed text from this page image in ${
       language === 'hi' ? 'Hindi (हिन्दी)' : 'English'
-    } text appropriate for CBSE Class 6 child reading practice.`;
+    }${chapterName ? ` (Chapter: "${chapterName}")` : ''} with 100% literal accuracy and classify each text element by its role.
+
+CRITICAL RULES:
+1. LITERAL SOURCE GROUNDING ONLY:
+- Transcribe EXACTLY and VERBATIM every word, heading, instruction, and card text printed on this page.
+- NEVER invent, generate, predict, or add any words that are NOT visibly printed on the page image.
+- Do NOT generate thematic vocabulary (never add words like "courage", "adventure", "journey", "treasure", "forest", "kingdom" unless they are explicitly printed on this page).
+
+2. ROLE CLASSIFICATION BASED ON PAGE LAYOUT:
+- pageTitle: Top title of page (e.g. "Practice These Words", "Phonics Practice").
+- instructions: Practice instructions (e.g. "Say each word clearly. Take your time.", "Read the words aloud.").
+- groups: For pages with word groups / card grids (e.g. "Group 1 - PIN (short i)", "Group 2 - PEN (short e)"):
+  * groupNumber: integer group index (1, 2, 3...)
+  * headingText: full group heading verbatim as printed (e.g. "Group 1 - PIN (short i)")
+  * exampleWord: prominent/example word if present (e.g. "PIN")
+  * targetSound: target sound described in heading (e.g. "short i", "short e", "short u", "sh sound", "P / L")
+  * practiceWords: ONLY the individual practice words listed under picture cards or in that group grid (e.g. ["pin", "pig", "sit", "big"]). Keep words in lowercase or as printed under cards.
+- storySentences: Full reading sentences/story lines if printed on page (do NOT include instructions here).
+- uncertainWords: Any words where print is blurry or uncertain.
+
+3. RETURN JSON:
+{
+  "rawText": "Complete verbatim text from entire page...",
+  "pageTitle": "Title if present",
+  "instructions": ["Instruction 1", "Instruction 2"],
+  "groups": [
+    {
+      "groupNumber": 1,
+      "headingText": "Group 1 - PIN (short i)",
+      "exampleWord": "PIN",
+      "targetSound": "short i",
+      "practiceWords": ["pin", "pig", "sit", "big"]
+    }
+  ],
+  "storySentences": [],
+  "uncertainWords": []
+}`;
 
     // Multi-model resilience: Try 3.8-flash first, fallback to 3.1-flash-lite, then gemini-flash-latest
     const modelsToTry = ['gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
@@ -318,28 +348,48 @@ All outputs must be in ${
             responseSchema: {
               type: Type.OBJECT,
               properties: {
-                words: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                  description: 'List of ALL unique vocabulary words from across the whole page (aim for 25 to 60 words).',
+                rawText: {
+                  type: Type.STRING,
+                  description: 'Complete verbatim text extracted from the page image exactly as printed.',
                 },
-                twoWordPhrases: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                  description: 'List of ALL natural two-word collocations from the page (10 to 20 phrases).',
+                pageTitle: {
+                  type: Type.STRING,
+                  description: 'Page title or heading if present.',
                 },
-                lines: {
+                instructions: {
                   type: Type.ARRAY,
                   items: { type: Type.STRING },
-                  description: 'List of key sentence lines from the page (5 to 10 sentences).',
+                  description: 'Instructions printed on page.',
                 },
-                paragraphs: {
+                groups: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      groupNumber: { type: Type.INTEGER },
+                      headingText: { type: Type.STRING },
+                      exampleWord: { type: Type.STRING },
+                      targetSound: { type: Type.STRING },
+                      practiceWords: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                    },
+                    required: ['headingText', 'practiceWords'],
+                  },
+                },
+                storySentences: {
                   type: Type.ARRAY,
                   items: { type: Type.STRING },
-                  description: 'List of practice paragraphs from the page (2 to 5 paragraphs).',
+                  description: 'Story sentences if printed on page.',
+                },
+                uncertainWords: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  description: 'Any words from the page that were blurry or low confidence.',
                 },
               },
-              required: ['words', 'twoWordPhrases', 'lines', 'paragraphs'],
+              required: ['rawText'],
             },
           },
         });
@@ -353,92 +403,179 @@ All outputs must be in ${
       }
     }
 
-    let rawText = (response?.text || '').trim();
-    if (rawText.startsWith('```json')) {
-      rawText = rawText.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-    } else if (rawText.startsWith('```')) {
-      rawText = rawText.replace(/^```\s*/, '').replace(/\s*```$/, '');
+    let rawOutput = (response?.text || '').trim();
+    if (rawOutput.startsWith('```json')) {
+      rawOutput = rawOutput.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+    } else if (rawOutput.startsWith('```')) {
+      rawOutput = rawOutput.replace(/^```\s*/, '').replace(/\s*```$/, '');
     }
 
-    let parsedResult: any = null;
-
-    if (rawText) {
+    let parsedJson: any = null;
+    if (rawOutput) {
       try {
-        parsedResult = JSON.parse(rawText);
+        parsedJson = JSON.parse(rawOutput);
       } catch (jsonErr) {
-        console.warn('[API] /api/parse-book-page JSON parse error, trying regex extraction:', rawText);
+        console.warn('[API] /api/parse-book-page JSON parse error, falling back to text parsing');
       }
     }
 
-    // High availability fallback or extraction normalization
-    const cleanTitle = chapterName.trim() || (language === 'hi' ? 'सुंदर पाठ' : 'The Story Chapter');
+    const rawExtractedText = (parsedJson?.rawText || rawOutput || '').trim();
+    const storySentences: string[] = Array.isArray(parsedJson?.storySentences) ? parsedJson.storySentences.filter(Boolean) : [];
 
-    // Ensure words array
-    let words: string[] = Array.isArray(parsedResult?.words) ? parsedResult.words : [];
-    if (words.length === 0 && parsedResult?.oneWord) {
-      words = [parsedResult.oneWord];
-    }
-    if (words.length === 0) {
-      words = language === 'hi'
-        ? ['साहस', 'बुद्धि', 'ज्ञान', 'सत्य', 'मित्र', 'सुंदर', 'कहानी', 'जंगल', 'राजा', 'सफलता']
-        : ['wisdom', 'courage', 'adventure', 'journey', 'treasure', 'forest', 'kingdom', 'friendship', 'curious', 'discovery'];
-    }
-    // Clean and filter single words
-    words = Array.from(new Set(words.map((w: string) => w.trim().replace(/[.,/#!$%^&*;:{}=\-_`~()?"'’]/g, '')).filter((w: string) => w.length > 0)));
+    // Deterministic rule-based parsing on rawExtractedText
+    let finalResult = parseSourcePageText(
+      rawExtractedText,
+      language as any,
+      Number(pageNumber) || 1,
+      parsedJson?.uncertainWords || []
+    );
 
-    // Ensure twoWordPhrases array
-    let twoWordPhrases: string[] = Array.isArray(parsedResult?.twoWordPhrases) ? parsedResult.twoWordPhrases : [];
-    if (twoWordPhrases.length === 0 && parsedResult?.twoWords) {
-      twoWordPhrases = [parsedResult.twoWords];
+    // If storySentences were returned by AI, integrate them into readingSentences
+    if (storySentences.length > 0 && finalResult.readingSentences.length === 0) {
+      finalResult = {
+        ...finalResult,
+        lines: storySentences,
+        readingSentences: storySentences.map((s, idx) => ({
+          id: `sent-${idx}`,
+          text: s,
+          isFromStory: true,
+          isInstruction: false,
+          selected: true,
+        })),
+      };
     }
-    if (twoWordPhrases.length === 0) {
-      twoWordPhrases = language === 'hi'
-        ? ['सुंदर प्रकृति', 'सोने के सिक्के', 'बड़ा बक्सा', 'आगे आओ', 'सच्चा मित्र', 'घना जंगल']
-        : ['gold coins', 'big box', 'come forward', 'wise sage', 'deep forest', 'bright morning', 'true friend'];
-    }
-    twoWordPhrases = Array.from(new Set(twoWordPhrases.map((p: string) => p.trim().replace(/[.,/#!$%^&*;:{}=\-_`~()?"'’]/g, '')).filter((p: string) => p.length > 0)));
-
-    // Ensure lines array
-    let lines: string[] = Array.isArray(parsedResult?.lines) ? parsedResult.lines : [];
-    if (lines.length === 0 && parsedResult?.line) {
-      lines = [parsedResult.line];
-    }
-    if (lines.length === 0) {
-      lines = language === 'hi'
-        ? [`यह बहुत सुंदर और ज्ञानवर्धक बात है।`, `सभी बच्चे मिलकर खुशी से पढ़ने लगे।`, `उसने बक्सा खोला और उसमें चमकते हुए सिक्के देखे।`]
-        : [`This is an exciting adventure for everyone.`, `The children gathered together with joy and wonder.`, `When she opened the box, bright gold coins shined inside!`];
-    }
-    lines = Array.from(new Set(lines.map((l: string) => l.trim()).filter((l: string) => l.length > 0)));
-
-    // Ensure paragraphs array
-    let paragraphs: string[] = Array.isArray(parsedResult?.paragraphs) ? parsedResult.paragraphs : [];
-    if (paragraphs.length === 0 && parsedResult?.paragraph) {
-      paragraphs = [parsedResult.paragraph];
-    }
-    if (paragraphs.length === 0) {
-      paragraphs = [
-        language === 'hi'
-          ? `एक बार की बात है, सभी बच्चे एक साथ मिलकर नई कहानियां पढ़ रहे थे। उन्होंने ${cleanTitle} से कई अच्छी और प्रेरणादायक बातें सीखीं।`
-          : `Once upon a time, young learners gathered together under the warm sunshine. They opened their books with excitement to discover the inspiring tale of ${cleanTitle}.`
-      ];
-    }
-    paragraphs = Array.from(new Set(paragraphs.map((p: string) => p.trim()).filter((p: string) => p.length > 0)));
-
-    const finalResult = {
-      words,
-      twoWordPhrases,
-      lines,
-      paragraphs,
-      oneWord: words[0] || 'wisdom',
-      twoWords: twoWordPhrases[0] || 'gold coins',
-      line: lines[0] || 'A wonderful reading sentence.',
-      paragraph: paragraphs[0] || 'A complete story paragraph.',
-    };
 
     return res.status(200).json({ result: finalResult });
   } catch (error: any) {
     console.error('[API] /api/parse-book-page error:', error);
     return res.status(500).json({ error: error.message || 'Book page parsing failed' });
+  }
+});
+
+// Auto-refill word bank via Gemini (gemini-4-hydrogen) when fewer than 20 unseen items remain
+app.post('/api/refill-word-bank', async (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    }
+
+    const levelNumber = Number(req.body?.levelNumber);
+    if (![1, 2, 3].includes(levelNumber)) {
+      return res.status(400).json({ error: 'levelNumber must be 1, 2, or 3.' });
+    }
+
+    const stageNumber = req.body?.stage ? Number(req.body.stage) : undefined;
+    const requestedCount = Math.min(30, Math.max(10, Number(req.body?.count) || 30));
+    const rawExclude: string[] = Array.isArray(req.body?.excludeItems)
+      ? req.body.excludeItems.filter((x: unknown) => typeof x === 'string')
+      : [];
+
+    const normalizeText = (s: string) =>
+      s.trim().toLowerCase().replace(/[.!?]+$/g, '').replace(/\s+/g, ' ');
+
+    const excludeSet = new Set(rawExclude.map(normalizeText).filter(Boolean));
+    // Keep prompt exclude list bounded for speed & token efficiency
+    const excludePreview = Array.from(excludeSet).slice(-350).join(', ');
+
+    const levelGuidance =
+      levelNumber === 1
+        ? `Generate ${requestedCount} beginner English SINGLE WORDS (1 word only, no spaces) suitable for Class 6-7 Hindi-medium beginners.${
+            stageNumber ? ` Focus on Stage ${stageNumber} difficulty.` : ' Mix stages 1-4 (very easy, CVC, blends/digraphs, familiar 2-3 syllable words).'
+          }`
+        : levelNumber === 2
+        ? `Generate ${requestedCount} beginner English 2-to-3 WORD COMBINATIONS/PHRASES (e.g., "warm milk", "clean desk", "bright sky") suitable for Class 6-7 Hindi-medium beginners.`
+        : `Generate ${requestedCount} beginner English SHORT SENTENCES (3 to 7 simple words each, ending with a period or question mark) suitable for Class 6-7 Hindi-medium beginners.`;
+
+    const promptText = `You are creating fresh English reading practice material for Indian Class 6-7 Hindi-medium beginner students.
+${levelGuidance}
+
+STRICT RULES:
+1. Every item must be everyday, familiar, child-safe Indian school/home/nature vocabulary.
+2. NEVER include any of these already-known items: [${excludePreview}]
+3. No duplicates inside your response.
+4. Provide simple English meaning ("meaningEn") and natural Hindi meaning in Devanagari ("meaningHi").
+5. For Level 1, assign stage 1 (very easy), 2 (CVC), 3 (blends/digraphs), or 4 (multi-syllable).
+6. Return ONLY valid JSON matching the schema.`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: promptText,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            items: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  text: { type: Type.STRING, description: 'Single word (L1), 2-3 word phrase (L2), or short sentence (L3).' },
+                  stage: { type: Type.INTEGER, description: '1, 2, 3, or 4 (for Level 1).' },
+                  category: { type: Type.STRING, description: 'Short category like Animals, School, Food, Nature.' },
+                  meaningEn: { type: Type.STRING, description: 'Short child-friendly English meaning.' },
+                  meaningHi: { type: Type.STRING, description: 'Simple Hindi meaning in Devanagari.' },
+                  focusSkill: { type: Type.STRING, description: 'Short phonics or grammar skill tag.' },
+                  visualEmoji: { type: Type.STRING, description: 'Single matching emoji.' },
+                },
+                required: ['text', 'category', 'meaningEn', 'meaningHi'],
+              },
+            },
+          },
+          required: ['items'],
+        },
+      },
+    });
+
+    const rawText = (response.text || '{}').trim();
+    let parsed: any = {};
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      return res.status(502).json({ error: 'Model returned invalid JSON.' });
+    }
+
+    const rawItems: any[] = Array.isArray(parsed?.items) ? parsed.items : [];
+    const seen = new Set<string>(excludeSet);
+    const validatedItems: any[] = [];
+
+    for (const item of rawItems) {
+      if (!item || typeof item.text !== 'string') continue;
+      const text = item.text.trim().replace(/\s+/g, ' ');
+      const norm = normalizeText(text);
+      if (!norm || seen.has(norm)) continue;
+
+      if (levelNumber === 1) {
+        if (text.includes(' ') || !/^[a-zA-Z]{2,16}$/.test(text)) continue;
+      } else if (levelNumber === 2) {
+        const wc = text.split(' ').length;
+        if (wc < 2 || wc > 3) continue;
+      } else if (levelNumber === 3) {
+        const wc = text.replace(/[.!?]+$/g, '').split(' ').filter(Boolean).length;
+        if (wc < 3 || wc > 8) continue;
+      }
+
+      seen.add(norm);
+      validatedItems.push({
+        text: levelNumber === 1 ? text.toLowerCase() : levelNumber === 3 && !/[.!?]$/.test(text) ? `${text}.` : text,
+        stage: [1, 2, 3, 4].includes(Number(item.stage)) ? Number(item.stage) : (norm.length <= 4 ? 2 : norm.length <= 6 ? 3 : 4),
+        category: typeof item.category === 'string' && item.category.trim() ? item.category.trim().slice(0, 32) : 'Practice',
+        meaningEn: typeof item.meaningEn === 'string' && item.meaningEn.trim() ? item.meaningEn.trim().slice(0, 120) : text,
+        meaningHi: typeof item.meaningHi === 'string' && item.meaningHi.trim() ? item.meaningHi.trim().slice(0, 120) : text,
+        focusSkill: typeof item.focusSkill === 'string' ? item.focusSkill.trim().slice(0, 48) : undefined,
+        visualEmoji: typeof item.visualEmoji === 'string' ? item.visualEmoji.trim().slice(0, 4) : undefined,
+      });
+
+      if (validatedItems.length >= requestedCount) break;
+    }
+
+    return res.status(200).json({ items: validatedItems });
+  } catch (error: any) {
+    console.error('[API] /api/refill-word-bank error:', error);
+    return res.status(500).json({ error: error.message || 'Word bank refill failed' });
   }
 });
 

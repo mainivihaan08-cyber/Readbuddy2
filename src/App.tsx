@@ -17,6 +17,7 @@ import { ParentPortal } from './components/ParentPortal';
 import { ChildLoginModal } from './components/ChildLoginModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { RewardShopModal } from './components/RewardShopModal';
+import { MouthGuideView } from './components/MouthGuideView';
 import {
   getChildProfile,
   getBadges,
@@ -55,6 +56,7 @@ export default function App() {
   const [showHostingGuide, setShowHostingGuide] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showRewardShop, setShowRewardShop] = useState(false);
+  const [showMouthGuide, setShowMouthGuide] = useState(false);
 
   const [profile, setProfile] = useState<ChildProfile>(getChildProfile);
   const [badges, setBadges] = useState<BadgeItem[]>(getBadges);
@@ -117,6 +119,7 @@ export default function App() {
             onStartPhonics={() => handleTabChange('phonics')}
             onStartDrill={() => handleTabChange('drill')}
             onStartCoach={() => handleTabChange('coach')}
+            onOpenMouthGuide={() => setShowMouthGuide(true)}
             onClaimDailyChallenge={handleClaimDailyChallenge}
             onOpenRewardShop={() => setShowRewardShop(true)}
           />
@@ -193,6 +196,15 @@ export default function App() {
         onClose={() => setShowRewardShop(false)}
         onProfileUpdated={refreshProfileAndBadges}
       />
+
+      {/* Additive Mouth Guide Modal */}
+      {showMouthGuide && (
+        <MouthGuideView
+          language={language}
+          childId={profile.childId}
+          onClose={() => setShowMouthGuide(false)}
+        />
+      )}
 
       {/* Parent Portal PIN Modal */}
       {showParentPortal && (

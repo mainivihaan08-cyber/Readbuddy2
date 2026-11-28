@@ -30,9 +30,9 @@ import {
 } from '../services/readProgressEngine';
 import {
   generateDailyAdaptivePracticeSet,
-  simulateTestChildPerformance,
   DailyAdaptivePracticeSet
 } from '../services/aiAdaptiveReadingEngine';
+import { checkAndRefillWordBank } from '../services/wordRotationEngine';
 import { ReadSessionView } from './ReadSessionView';
 
 interface ReadModuleHomeProps {
@@ -77,7 +77,6 @@ export const ReadModuleHome: React.FC<ReadModuleHomeProps> = ({
   };
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [showParentOverrideModal, setShowParentOverrideModal] = useState(false);
-  const [simulationResult, setSimulationResult] = useState<DailyAdaptivePracticeSet | null>(null);
 
   const dailyAdaptiveSet = generateDailyAdaptivePracticeSet(1, 10, profile?.childId);
 
@@ -89,10 +88,21 @@ export const ReadModuleHome: React.FC<ReadModuleHomeProps> = ({
     refreshData();
     const handleUpdate = () => refreshData();
     window.addEventListener('readbuddy_reading_progress_updated', handleUpdate);
+    window.addEventListener('readbuddy_word_bank_updated', handleUpdate);
+
+    // Silent background check: if < 20 unseen items remain in an unlocked level, refill quietly
+    const currentDash = getReadOverallDashboard();
+    ([1, 2, 3] as const).forEach((lvl) => {
+      if (currentDash.levels[lvl]?.isUnlocked) {
+        checkAndRefillWordBank(lvl, profile?.childId).catch(() => {});
+      }
+    });
+
     return () => {
       window.removeEventListener('readbuddy_reading_progress_updated', handleUpdate);
+      window.removeEventListener('readbuddy_word_bank_updated', handleUpdate);
     };
-  }, []);
+  }, [profile?.childId]);
 
   return (
     <div className="max-w-md mx-auto px-4 py-4 pb-28 space-y-4">

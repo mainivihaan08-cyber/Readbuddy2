@@ -25,10 +25,6 @@ import {
   ReadCombinationItem,
   ReadSentenceItem,
   ReadStoryItem,
-  LEVEL_1_SINGLE_WORDS,
-  LEVEL_2_COMBINATIONS,
-  LEVEL_3_SENTENCES,
-  LEVEL_4_STORIES
 } from '../data/readModuleData';
 import { speakWord } from '../services/speech';
 import { cleanWord, wordSimilarity, normalizeForCompare } from '../services/soundAnalysis';
@@ -51,6 +47,19 @@ import {
 } from '../services/audioStreamManager';
 import { AudioMeter } from './AudioMeter';
 import { triggerSuccessConfetti } from '../utils/confetti';
+import { MouthGuideView } from './MouthGuideView';
+import { detectFirstDifficultSound } from '../data/mouthGuideData';
+import { getActiveChildId } from '../services/storage';
+import {
+  buildSmartSessionQueue,
+  resolveSessionItemsByIds,
+  recordWordRotationOutcome,
+  checkAndRefillWordBank,
+  getDefaultSessionSize,
+  getItemDisplayText,
+  normalizeItemText,
+  ReadLevelItem,
+} from '../services/wordRotationEngine';
 
 interface ReadSessionViewProps {
   language: AppLanguage;
@@ -60,6 +69,21 @@ interface ReadSessionViewProps {
   onSessionComplete: () => void;
 }
 
+function buildDeduplicatedCustomList(list: ReadWordItem[]): ReadLevelItem[] {
+  const seenIds = new Set<string>();
+  const seenTexts = new Set<string>();
+  const out: ReadLevelItem[] = [];
+  for (const item of list) {
+    const norm = normalizeItemText(getItemDisplayText(item));
+    if (!item?.id || !norm) continue;
+    if (seenIds.has(item.id) || seenTexts.has(norm)) continue;
+    seenIds.add(item.id);
+    seenTexts.add(norm);
+    out.push(item);
+  }
+  return out;
+}
+
 export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
   language,
   levelNumber,
@@ -67,26 +91,55 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
   onClose,
   onSessionComplete,
 }) => {
-  // Items list based on level or custom adaptive list
-  const items = customWordList || (
-    levelNumber === 1 ? LEVEL_1_SINGLE_WORDS :
-    levelNumber === 2 ? LEVEL_2_COMBINATIONS :
-    levelNumber === 3 ? LEVEL_3_SENTENCES :
-    LEVEL_4_STORIES
-  );
-
-  const storageIndexKey = customWordList
+  const activeChildId = getActiveChildId();
+  const isCustomMode = Boolean(customWordList && customWordList.length > 0);
+  const storageIndexKey = isCustomMode
     ? 'readbuddy_adaptive_practice_index'
     : `readbuddy_level_${levelNumber}_current_index`;
+  const sessionIdsKey = isCustomMode
+    ? null
+    : `readbuddy_level_${levelNumber}_session_ids_${activeChildId}`;
+
+  // Restore exact active batch on mid-session refresh, or generate a fresh smart-rotated queue
+  const [items, setItems] = useState<ReadLevelItem[]>(() => {
+    if (isCustomMode && customWordList) {
+      return buildDeduplicatedCustomList(customWordList);
+    }
+
+    try {
+      const savedIdxRaw = localStorage.getItem(storageIndexKey);
+      const savedIdsRaw = sessionIdsKey ? localStorage.getItem(sessionIdsKey) : null;
+      if (savedIdxRaw !== null && savedIdsRaw) {
+        const parsedIdx = parseInt(savedIdxRaw, 10);
+        const parsedIds = JSON.parse(savedIdsRaw);
+        if (Array.isArray(parsedIds) && parsedIds.length > 0) {
+          const restored = resolveSessionItemsByIds(levelNumber, parsedIds);
+          if (restored.length > 0 && !isNaN(parsedIdx) && parsedIdx >= 0 && parsedIdx < restored.length) {
+            return restored;
+          }
+        }
+      }
+    } catch {
+      // Fall back to fresh smart queue
+    }
+
+    const freshBatch = buildSmartSessionQueue(
+      levelNumber,
+      getDefaultSessionSize(levelNumber),
+      activeChildId
+    );
+    if (sessionIdsKey) {
+      try {
+        localStorage.setItem(sessionIdsKey, JSON.stringify(freshBatch.map((i) => i.id)));
+      } catch {}
+    }
+    return freshBatch;
+  });
 
   // Restore current practice position from localStorage so refreshing doesn't lose progress
   const [currentIndex, setCurrentIndex] = useState<number>(() => {
     try {
-      const saved = localStorage.getItem(
-        customWordList
-          ? 'readbuddy_adaptive_practice_index'
-          : `readbuddy_level_${levelNumber}_current_index`
-      );
+      const saved = localStorage.getItem(storageIndexKey);
       if (saved !== null) {
         const parsed = parseInt(saved, 10);
         if (!isNaN(parsed) && parsed >= 0 && parsed < items.length) {
@@ -105,6 +158,7 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
   const [micPermissionError, setMicPermissionError] = useState(false);
   const [audioRetryPrompt, setAudioRetryPrompt] = useState<{ messageEn: string; messageHi: string } | null>(null);
   const [audioRetryCount, setAudioRetryCount] = useState(0);
+  const [mouthGuideSoundId, setMouthGuideSoundId] = useState<string | null>(null);
 
   // Live microphone audio signal visualizer state
   const [activeAudioStream, setActiveAudioStream] = useState<MediaStream | null>(null);
@@ -146,6 +200,11 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
   useEffect(() => {
     currentAttemptCountRef.current = attemptCount;
   }, [attemptCount]);
+
+  // Silent background check for Gemini word bank refill when < 20 unseen remain
+  useEffect(() => {
+    checkAndRefillWordBank(levelNumber, activeChildId).catch(() => {});
+  }, [levelNumber, activeChildId]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -261,9 +320,12 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     speechCapturedRef.current = false;
 
     if (nextIdx >= items.length) {
-      // Session finished: Clear saved level position so next run starts clean
+      // Session finished: Clear saved level position & active batch so next run rotates fresh words
       try {
         localStorage.removeItem(storageIndexKey);
+        if (sessionIdsKey) {
+          localStorage.removeItem(sessionIdsKey);
+        }
       } catch {}
       recordReadSessionHistory({
         levelNumber,
@@ -297,11 +359,27 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     lastVoiceActiveTimeRef.current = 0;
   };
 
-  // Restart Level from Beginning
+  // Restart Level with a Fresh Rotated Batch
   const handleRestartLevel = () => {
     try {
       localStorage.removeItem(storageIndexKey);
+      if (sessionIdsKey) {
+        localStorage.removeItem(sessionIdsKey);
+      }
     } catch {}
+    if (!isCustomMode) {
+      const freshBatch = buildSmartSessionQueue(
+        levelNumber,
+        getDefaultSessionSize(levelNumber),
+        activeChildId
+      );
+      setItems(freshBatch);
+      if (sessionIdsKey) {
+        try {
+          localStorage.setItem(sessionIdsKey, JSON.stringify(freshBatch.map((i) => i.id)));
+        } catch {}
+      }
+    }
     loadNextItem(0);
   };
 
@@ -363,6 +441,7 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
     const newAttemptCount = currentAttemptCountRef.current + 1;
     setAttemptCount(newAttemptCount);
     setSessionAttempted((prev) => prev + 1);
+    recordWordRotationOutcome(levelNumber, currentItem, false, activeChildId);
     recordItemResult(levelNumber, currentItem.id, false);
 
     if (wasVoiceActive) {
@@ -676,6 +755,9 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
 
     setLastResult(result);
 
+    // Save outcome in rotation engine (3-in-a-row mastery + spaced repetition + last 30 ring buffer)
+    recordWordRotationOutcome(levelNumber, currentItem, result.isSuccess, activeChildId);
+
     // Save result in progress engine
     recordItemResult(levelNumber, currentItem.id, result.isSuccess);
 
@@ -957,6 +1039,25 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
                   💡 {language === 'en' ? lastResult.educationalTipEn : lastResult.educationalTipHi}
                 </p>
               )}
+
+              {!lastResult.isSuccess && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (autoAdvanceTimerRef.current) {
+                        clearTimeout(autoAdvanceTimerRef.current);
+                        autoAdvanceTimerRef.current = null;
+                      }
+                      setMouthGuideSoundId(detectFirstDifficultSound(currentText));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs shadow-2xs active:scale-95 transition cursor-pointer"
+                  >
+                    <span>🤖</span>
+                    <span>{language === 'en' ? 'See how to say' : 'कैसे बोलें देखें'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1071,6 +1172,16 @@ export const ReadSessionView: React.FC<ReadSessionViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Additive Mouth Guide Modal */}
+      {mouthGuideSoundId && (
+        <MouthGuideView
+          language={language}
+          childId={getActiveChildId()}
+          initialSoundId={mouthGuideSoundId}
+          onClose={() => setMouthGuideSoundId(null)}
+        />
+      )}
     </div>
   );
 };

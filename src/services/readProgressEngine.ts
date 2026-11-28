@@ -8,16 +8,15 @@
  */
 
 import { AppLanguage } from '../types';
-import { cleanWord, wordSimilarity, detectSubstitution, normalizeForCompare } from './soundAnalysis';
+import { wordSimilarity, detectSubstitution, normalizeForCompare } from './soundAnalysis';
 import { addStars } from './storage';
-import {
-  LEVEL_1_SINGLE_WORDS,
-  LEVEL_2_COMBINATIONS,
-  LEVEL_3_SENTENCES,
-  LEVEL_4_STORIES,
-  ReadWordItem
-} from '../data/readModuleData';
+import { ReadWordItem } from '../data/readModuleData';
 import { analyzeRepeatedWordArtifacts } from './smartVoiceIsolationEngine';
+import {
+  getLevelBankItems,
+  getMasteredItemIdsForLevel,
+  getPracticedItemIdsForLevel,
+} from './wordRotationEngine';
 
 export interface ReadAttemptResult {
   isRecognized: boolean; // Did the child attempt the word? (e.g. 'wabbit' for 'rabbit')
@@ -59,6 +58,10 @@ export interface ReadLevelProgress {
   needsPracticeList: string[]; // List of word/item IDs
   accuracyPercent: number;
   lastPracticedDate?: string;
+  totalAttemptsCount?: number;
+  successfulAttemptsCount?: number;
+  practicedItemIds?: string[];
+  masteredItemIds?: string[];
 }
 
 export interface ReadOverallDashboard {
@@ -85,77 +88,167 @@ function getDefaultLevelProgress(): Record<1 | 2 | 3 | 4, ReadLevelProgress> {
       levelNumber: 1,
       isUnlocked: true, // Always unlocked
       isManuallyUnlockedByParent: false,
-      totalAvailable: LEVEL_1_SINGLE_WORDS.length,
+      totalAvailable: getLevelBankItems(1).length,
       practicedCount: 0,
       masteredCount: 0,
       needsPracticeList: [],
       accuracyPercent: 0,
+      totalAttemptsCount: 0,
+      successfulAttemptsCount: 0,
+      practicedItemIds: [],
+      masteredItemIds: [],
     },
     2: {
       levelNumber: 2,
       isUnlocked: false,
       isManuallyUnlockedByParent: false,
-      totalAvailable: LEVEL_2_COMBINATIONS.length,
+      totalAvailable: getLevelBankItems(2).length,
       practicedCount: 0,
       masteredCount: 0,
       needsPracticeList: [],
       accuracyPercent: 0,
+      totalAttemptsCount: 0,
+      successfulAttemptsCount: 0,
+      practicedItemIds: [],
+      masteredItemIds: [],
     },
     3: {
       levelNumber: 3,
       isUnlocked: false,
       isManuallyUnlockedByParent: false,
-      totalAvailable: LEVEL_3_SENTENCES.length,
+      totalAvailable: getLevelBankItems(3).length,
       practicedCount: 0,
       masteredCount: 0,
       needsPracticeList: [],
       accuracyPercent: 0,
+      totalAttemptsCount: 0,
+      successfulAttemptsCount: 0,
+      practicedItemIds: [],
+      masteredItemIds: [],
     },
     4: {
       levelNumber: 4,
       isUnlocked: false,
       isManuallyUnlockedByParent: false,
-      totalAvailable: LEVEL_4_STORIES.length,
+      totalAvailable: getLevelBankItems(4).length,
       practicedCount: 0,
       masteredCount: 0,
       needsPracticeList: [],
       accuracyPercent: 0,
+      totalAttemptsCount: 0,
+      successfulAttemptsCount: 0,
+      practicedItemIds: [],
+      masteredItemIds: [],
     },
   };
 }
 
 /**
- * Load raw level progress records
+ * Load raw level progress records and automatically migrate legacy data
+ * so masteredCount is strictly <= totalAvailable (fixes "Mastered: 286 / 43")
  */
 export function getReadLevelProgress(): Record<1 | 2 | 3 | 4, ReadLevelProgress> {
   try {
     const raw = localStorage.getItem(READ_PROGRESS_STORAGE_KEY);
-    if (!raw) return getDefaultLevelProgress();
-    const parsed = JSON.parse(raw);
     const defaults = getDefaultLevelProgress();
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
 
-    // Ensure all 4 levels exist and totals match current database
-    return {
-      1: { ...defaults[1], ...parsed[1], totalAvailable: LEVEL_1_SINGLE_WORDS.length, isUnlocked: true },
-      2: {
-        ...defaults[2],
-        ...parsed[2],
-        totalAvailable: LEVEL_2_COMBINATIONS.length,
-        isUnlocked: parsed[2]?.isManuallyUnlockedByParent || (parsed[1]?.accuracyPercent >= 60 && parsed[1]?.masteredCount >= 5),
-      },
-      3: {
-        ...defaults[3],
-        ...parsed[3],
-        totalAvailable: LEVEL_3_SENTENCES.length,
-        isUnlocked: parsed[3]?.isManuallyUnlockedByParent || (parsed[2]?.accuracyPercent >= 60 && parsed[2]?.masteredCount >= 4),
-      },
-      4: {
-        ...defaults[4],
-        ...parsed[4],
-        totalAvailable: LEVEL_4_STORIES.length,
-        isUnlocked: parsed[4]?.isManuallyUnlockedByParent || (parsed[3]?.accuracyPercent >= 60 && parsed[3]?.masteredCount >= 3),
-      },
+    const buildLevelState = (lvl: 1 | 2 | 3 | 4): ReadLevelProgress => {
+      const def = defaults[lvl];
+      const stored = parsed?.[lvl] || {};
+      const totalAvailable = getLevelBankItems(lvl).length;
+
+      // Migrate attempt counters cleanly if older schema did not track totalAttemptsCount
+      const hasNewAttemptFields = typeof stored.totalAttemptsCount === 'number';
+      const legacyPracticed = Math.max(0, Number(stored.practicedCount) || 0);
+      const legacyMastered = Math.max(0, Number(stored.masteredCount) || 0);
+
+      const totalAttemptsCount = hasNewAttemptFields
+        ? Math.max(0, Number(stored.totalAttemptsCount) || 0)
+        : Math.max(legacyPracticed, legacyMastered);
+
+      const successfulAttemptsCount = hasNewAttemptFields
+        ? Math.min(totalAttemptsCount, Math.max(0, Number(stored.successfulAttemptsCount) || 0))
+        : Math.min(totalAttemptsCount, legacyMastered);
+
+      // Unique mastered items (3 correct in a row) & practiced items from rotation engine
+      const rotationMasteredIds = getMasteredItemIdsForLevel(lvl);
+      const rotationPracticedIds = getPracticedItemIdsForLevel(lvl);
+
+      const storedPracticedIds: string[] = Array.isArray(stored.practicedItemIds)
+        ? stored.practicedItemIds
+        : [];
+      const uniquePracticedIds = Array.from(new Set([...rotationPracticedIds, ...storedPracticedIds]));
+
+      const masteredCount = Math.min(totalAvailable, rotationMasteredIds.length);
+      const practicedCount = Math.min(totalAvailable, Math.max(uniquePracticedIds.length, masteredCount));
+
+      const accuracyPercent =
+        totalAttemptsCount > 0
+          ? Math.min(100, Math.round((successfulAttemptsCount / totalAttemptsCount) * 100))
+          : 0;
+
+      const needsPracticeList: string[] = Array.isArray(stored.needsPracticeList)
+        ? Array.from(new Set(stored.needsPracticeList))
+        : [];
+
+      return {
+        ...def,
+        ...stored,
+        levelNumber: lvl,
+        totalAvailable,
+        practicedCount,
+        masteredCount,
+        needsPracticeList,
+        accuracyPercent,
+        totalAttemptsCount,
+        successfulAttemptsCount,
+        practicedItemIds: uniquePracticedIds,
+        masteredItemIds: rotationMasteredIds,
+      };
     };
+
+    const l1 = buildLevelState(1);
+    l1.isUnlocked = true;
+
+    const l2 = buildLevelState(2);
+    l2.isUnlocked =
+      Boolean(parsed?.[2]?.isUnlocked) ||
+      Boolean(l2.isManuallyUnlockedByParent) ||
+      (l1.accuracyPercent >= 60 &&
+        (l1.masteredCount >= 5 || (l1.successfulAttemptsCount || 0) >= 5));
+
+    const l3 = buildLevelState(3);
+    l3.isUnlocked =
+      Boolean(parsed?.[3]?.isUnlocked) ||
+      Boolean(l3.isManuallyUnlockedByParent) ||
+      (l2.accuracyPercent >= 60 &&
+        (l2.masteredCount >= 4 || (l2.successfulAttemptsCount || 0) >= 4));
+
+    const l4 = buildLevelState(4);
+    l4.isUnlocked =
+      Boolean(parsed?.[4]?.isUnlocked) ||
+      Boolean(l4.isManuallyUnlockedByParent) ||
+      (l3.accuracyPercent >= 60 &&
+        (l3.masteredCount >= 3 || (l3.successfulAttemptsCount || 0) >= 3));
+
+    const result: Record<1 | 2 | 3 | 4, ReadLevelProgress> = { 1: l1, 2: l2, 3: l3, 4: l4 };
+
+    // Persist migrated shape silently once if legacy fields were upgraded
+    if (
+      parsed?.[1] &&
+      (typeof parsed[1].totalAttemptsCount !== 'number' ||
+        (Number(parsed[1].masteredCount) || 0) > l1.totalAvailable)
+    ) {
+      try {
+        localStorage.setItem(READ_PROGRESS_STORAGE_KEY, JSON.stringify(result));
+      } catch {
+        // ignore storage write failures
+      }
+    }
+
+    return result;
   } catch (e) {
     return getDefaultLevelProgress();
   }
@@ -327,7 +420,8 @@ export function analyzeReadingAttempt(
 }
 
 /**
- * Record single item result in level progress and adaptive practice bucket
+ * Record single item result in level progress and adaptive practice bucket.
+ * Syncs masteredCount with unique 3-in-a-row mastered items (strictly <= totalAvailable).
  */
 export function recordItemResult(
   levelNumber: 1 | 2 | 3 | 4,
@@ -336,14 +430,17 @@ export function recordItemResult(
 ): void {
   const current = getReadLevelProgress();
   const lvl = current[levelNumber];
+  const totalAvailable = getLevelBankItems(levelNumber).length;
 
-  lvl.practicedCount += 1;
+  lvl.totalAvailable = totalAvailable;
   lvl.lastPracticedDate = new Date().toISOString().slice(0, 10);
 
+  // Track real attempt counters for accurate accuracy %
+  lvl.totalAttemptsCount = (lvl.totalAttemptsCount || 0) + 1;
   if (isSuccess) {
-    lvl.masteredCount += 1;
-    // Remove from needs practice if mastered
-    lvl.needsPracticeList = lvl.needsPracticeList.filter(id => id !== itemId);
+    lvl.successfulAttemptsCount = (lvl.successfulAttemptsCount || 0) + 1;
+    // Remove from needs practice if succeeded
+    lvl.needsPracticeList = lvl.needsPracticeList.filter((id) => id !== itemId);
     // Award 2 stars for successful reading
     addStars(2);
   } else {
@@ -353,13 +450,37 @@ export function recordItemResult(
     }
   }
 
-  // Calculate level accuracy
-  lvl.accuracyPercent = lvl.practicedCount > 0
-    ? Math.min(100, Math.round((lvl.masteredCount / lvl.practicedCount) * 100))
-    : 0;
+  // Unique practiced & 3-in-a-row mastered items (capped at totalAvailable)
+  const rotationPracticedIds = getPracticedItemIdsForLevel(levelNumber);
+  const rotationMasteredIds = getMasteredItemIdsForLevel(levelNumber);
+  const existingPracticed = Array.isArray(lvl.practicedItemIds) ? lvl.practicedItemIds : [];
+  const mergedPracticedIds = Array.from(
+    new Set([...existingPracticed, ...rotationPracticedIds, itemId])
+  );
 
-  // Auto-unlock next level if threshold reached
-  if (lvl.accuracyPercent >= 60 && lvl.masteredCount >= (levelNumber === 1 ? 5 : 4)) {
+  lvl.practicedItemIds = mergedPracticedIds;
+  lvl.masteredItemIds = rotationMasteredIds;
+  lvl.masteredCount = Math.min(totalAvailable, rotationMasteredIds.length);
+  lvl.practicedCount = Math.min(
+    totalAvailable,
+    Math.max(mergedPracticedIds.length, lvl.masteredCount)
+  );
+
+  // Calculate true level accuracy from real attempt counters
+  lvl.accuracyPercent =
+    lvl.totalAttemptsCount > 0
+      ? Math.min(
+          100,
+          Math.round(((lvl.successfulAttemptsCount || 0) / lvl.totalAttemptsCount) * 100)
+        )
+      : 0;
+
+  // Auto-unlock next level if accuracy & mastery/success threshold reached
+  const unlockReq = levelNumber === 1 ? 5 : levelNumber === 2 ? 4 : 3;
+  if (
+    lvl.accuracyPercent >= 60 &&
+    (lvl.masteredCount >= unlockReq || (lvl.successfulAttemptsCount || 0) >= unlockReq)
+  ) {
     const nextLvl = (levelNumber + 1) as 1 | 2 | 3 | 4;
     if (current[nextLvl]) {
       current[nextLvl].isUnlocked = true;
@@ -379,23 +500,35 @@ export function getReadOverallDashboard(): ReadOverallDashboard {
   let totalPracticed = 0;
   let totalMastered = 0;
   let totalNeedsPractice = 0;
+  let totalAttempts = 0;
+  let totalSuccessfulAttempts = 0;
 
-  Object.values(levels).forEach(l => {
+  Object.values(levels).forEach((l) => {
     totalPracticed += l.practicedCount;
     totalMastered += l.masteredCount;
     totalNeedsPractice += l.needsPracticeList.length;
+    totalAttempts += l.totalAttemptsCount ?? l.practicedCount;
+    totalSuccessfulAttempts += l.successfulAttemptsCount ?? l.masteredCount;
   });
 
-  const overallAccuracy = totalPracticed > 0
-    ? Math.round((totalMastered / totalPracticed) * 100)
-    : 0;
+  const overallAccuracy =
+    totalAttempts > 0
+      ? Math.min(100, Math.round((totalSuccessfulAttempts / totalAttempts) * 100))
+      : 0;
 
-  // Build adaptive practice queue from struggling Level 1 words
+  // Build adaptive practice queue from struggling Level 1 words (including Gemini-refilled words)
   const strugglingIds = levels[1].needsPracticeList;
-  const adaptivePracticeQueue = LEVEL_1_SINGLE_WORDS.filter(w => strugglingIds.includes(w.id));
+  const level1Pool = getLevelBankItems(1) as ReadWordItem[];
+  const adaptivePracticeQueue = level1Pool.filter((w) => strugglingIds.includes(w.id));
 
   return {
-    currentActiveLevel: levels[4].isUnlocked ? 4 : levels[3].isUnlocked ? 3 : levels[2].isUnlocked ? 2 : 1,
+    currentActiveLevel: levels[4].isUnlocked
+      ? 4
+      : levels[3].isUnlocked
+      ? 3
+      : levels[2].isUnlocked
+      ? 2
+      : 1,
     overallAccuracy,
     totalWordsPracticed: totalPracticed,
     totalWordsMastered: totalMastered,

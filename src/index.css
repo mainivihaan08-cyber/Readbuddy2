@@ -192,8 +192,83 @@
   .buddy-waving-arm,
   .buddy-star-eyes,
   .buddy-arms-cheer,
-  .buddy-shadow-anim {
+  .buddy-shadow-anim,
+  .mg-mouth-pulse,
+  .mg-tongue-move,
+  .mg-air-flow,
+  .mg-throat-buzz {
     animation: none !important;
     transition: none !important;
   }
 }
+
+/* ==========================================================================
+   MOUTH GUIDE ANIMATIONS (Additive only - scoped to .mg-* classes)
+   ========================================================================== */
+
+@keyframes mg-mouth-pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06, 0.94);
+  }
+}
+
+.mg-mouth-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mg-mouth-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes mg-tongue-move {
+  0%, 100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(1.5px, -2px);
+  }
+}
+
+.mg-tongue-move {
+  animation: mg-tongue-move 0.95s ease-in-out infinite;
+}
+
+@keyframes mg-air-flow {
+  0% {
+    opacity: 0.25;
+    transform: translateX(-2px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(3px);
+  }
+  100% {
+    opacity: 0.25;
+    transform: translateX(-2px);
+  }
+}
+
+.mg-air-flow {
+  animation: mg-air-flow 0.85s ease-in-out infinite;
+}
+
+@keyframes mg-throat-buzz {
+  0%, 100% {
+    transform: translateX(0);
+    opacity: 0.85;
+  }
+  25% {
+    transform: translateX(-1.5px);
+    opacity: 1;
+  }
+  75% {
+    transform: translateX(1.5px);
+    opacity: 1;
+  }
+}
+
+.mg-throat-buzz {
+  animation: mg-throat-buzz 0.24s linear infinite;
+}
+

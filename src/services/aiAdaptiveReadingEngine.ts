@@ -10,15 +10,12 @@
 import { AppLanguage } from '../types';
 import { getActiveChildId } from './storage';
 import {
-  LEVEL_1_SINGLE_WORDS,
-  LEVEL_2_COMBINATIONS,
-  LEVEL_3_SENTENCES,
-  LEVEL_4_STORIES,
   ReadWordItem,
   ReadCombinationItem,
   ReadSentenceItem,
   ReadStoryItem
 } from '../data/readModuleData';
+import { getLevelBankItems } from './wordRotationEngine';
 
 export type WordLearningStatus = 'NEEDS_PRACTICE' | 'REVIEW' | 'MASTERED' | 'NEW';
 export type WordPriority = 'HIGH' | 'MEDIUM' | 'LOW';
@@ -297,8 +294,8 @@ export function generateDailyAdaptivePracticeSet(
   const perfMap = getChildAllWordPerformance(targetId);
   const today = getTodayDateString(0);
 
-  // Pool of Level 1 single words (or other levels)
-  const masterWordPool = LEVEL_1_SINGLE_WORDS;
+  // Pool of Level 1 single words (including any Gemini-refilled words)
+  const masterWordPool = getLevelBankItems(1) as ReadWordItem[];
 
   const weakWords: ReadWordItem[] = [];
   const reviewWords: ReadWordItem[] = [];
@@ -420,7 +417,8 @@ export function validateAndSuggestNewWord(
   }
 
   // Check duplicate in current Level 1 database
-  const existing = LEVEL_1_SINGLE_WORDS.find(w => w.word.toLowerCase() === clean);
+  const level1Bank = getLevelBankItems(1) as ReadWordItem[];
+  const existing = level1Bank.find(w => w.word.toLowerCase() === clean);
   if (existing) {
     return { isValid: true, wordItem: existing, reasonEn: 'Word validated from approved curriculum', reasonHi: 'शब्द पाठ्यक्रम में अनुमोदित है' };
   }
@@ -462,13 +460,14 @@ export function validateAndSuggestNewWord(
  * and next practice set prioritizes them with a controlled set of new words!
  */
 export function simulateTestChildPerformance(testChildId = 'test_child_adaptive_123'): DailyAdaptivePracticeSet {
+  const level1Bank = getLevelBankItems(1) as ReadWordItem[];
   const wordsToSimulate = [
-    { word: LEVEL_1_SINGLE_WORDS.find(w => w.word === 'cat')!, success: true, spoken: 'cat' },
-    { word: LEVEL_1_SINGLE_WORDS.find(w => w.word === 'dog')!, success: true, spoken: 'dog' },
-    { word: LEVEL_1_SINGLE_WORDS.find(w => w.word === 'fish')!, success: false, spoken: 'fis' },
-    { word: LEVEL_1_SINGLE_WORDS.find(w => w.word === 'ship')!, success: false, spoken: 'sip' },
-    { word: LEVEL_1_SINGLE_WORDS.find(w => w.word === 'rabbit')!, success: false, spoken: 'wabbit' },
-    { word: LEVEL_1_SINGLE_WORDS.find(w => w.word === 'sun')!, success: true, spoken: 'sun' },
+    { word: level1Bank.find(w => w.word === 'cat')!, success: true, spoken: 'cat' },
+    { word: level1Bank.find(w => w.word === 'dog')!, success: true, spoken: 'dog' },
+    { word: level1Bank.find(w => w.word === 'fish')!, success: false, spoken: 'fis' },
+    { word: level1Bank.find(w => w.word === 'ship')!, success: false, spoken: 'sip' },
+    { word: level1Bank.find(w => w.word === 'rabbit')!, success: false, spoken: 'wabbit' },
+    { word: level1Bank.find(w => w.word === 'sun')!, success: true, spoken: 'sun' },
   ];
 
   wordsToSimulate.forEach(sim => {

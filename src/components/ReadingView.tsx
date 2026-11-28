@@ -61,6 +61,8 @@ import { playSuccessChime, playEncouragingTone } from '../utils/soundEffects';
 import { WordHelpModal } from './WordHelpModal';
 import { BuddyMascot } from './BuddyMascot';
 import { AudioMeter } from './AudioMeter';
+import { MouthGuideView } from './MouthGuideView';
+import { detectFirstDifficultSound } from '../data/mouthGuideData';
 import {
   acquireMicrophoneStream,
   stopMicrophoneStream,
@@ -207,6 +209,7 @@ export const ReadingView: React.FC<ReadingViewProps> = ({
   const [rawTranscript, setRawTranscript] = useState('');
   const [wordAnalysisList, setWordAnalysisList] = useState<WordAnalysis[]>([]);
   const [selectedWordForHelp, setSelectedWordForHelp] = useState<WordAnalysis | null>(null);
+  const [mouthGuideSoundId, setMouthGuideSoundId] = useState<string | null>(null);
   const [hasAttempted, setHasAttempted] = useState(false);
 
   // Session completion modal
@@ -1343,6 +1346,19 @@ export const ReadingView: React.FC<ReadingViewProps> = ({
                     : 'सहायक से धीमा अभ्यास करें'}
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setMouthGuideSoundId(
+                    detectFirstDifficultSound(firstRedWord?.expected || currentItem.text)
+                  )
+                }
+                className="mt-2 w-full max-w-xs mx-auto py-2 px-4 rounded-2xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs active:scale-95 transition flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span>🤖</span>
+                <span>{language === 'en' ? 'See how to say' : 'कैसे बोलें देखें'}</span>
+              </button>
             </div>
           ) : (
             /* --- INITIAL / IDLE CARD FOR SHORT MODES --- */
@@ -1534,6 +1550,17 @@ export const ReadingView: React.FC<ReadingViewProps> = ({
                   </span>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const firstNeedsPractice = wordAnalysisList.find((w) => w.status === 'needs-practice');
+                  setMouthGuideSoundId(detectFirstDifficultSound(firstNeedsPractice?.expected || currentItem.text));
+                }}
+                className="shrink-0 px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-[11px] transition active:scale-95 cursor-pointer flex items-center gap-1"
+              >
+                <span>🤖</span>
+                <span>{language === 'en' ? 'See how to say' : 'कैसे बोलें'}</span>
+              </button>
             </div>
           )}
         </div>
@@ -2082,6 +2109,17 @@ export const ReadingView: React.FC<ReadingViewProps> = ({
                           <span>{language === 'en' ? 'Listen Correct Pronunciation' : 'सही उच्चारण सुनें'}</span>
                         </button>
                         <button
+                          type="button"
+                          onClick={() => {
+                            const firstRed = wordAnalysisList.find((w) => w.status === 'needs-practice');
+                            setMouthGuideSoundId(detectFirstDifficultSound(firstRed?.expected || currentItem.text));
+                          }}
+                          className="w-full py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs hover:bg-indigo-100 active:scale-98 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <span>🤖</span>
+                          <span>{language === 'en' ? 'See how to say' : 'कैसे बोलें देखें'}</span>
+                        </button>
+                        <button
                           onClick={() => {
                             if (recognizerRef.current) {
                               recognizerRef.current.abort();
@@ -2178,6 +2216,16 @@ export const ReadingView: React.FC<ReadingViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Additive Mouth Guide Modal */}
+      {mouthGuideSoundId && (
+        <MouthGuideView
+          language={language}
+          childId={getActiveChildId()}
+          initialSoundId={mouthGuideSoundId}
+          onClose={() => setMouthGuideSoundId(null)}
+        />
+      )}
     </div>
   );
 };

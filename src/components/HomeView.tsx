@@ -13,7 +13,8 @@ import {
   PartyPopper,
   Volume2,
   TrendingUp,
-  RotateCcw
+  RotateCcw,
+  Smile
 } from 'lucide-react';
 import { AppLanguage, ChildProfile, BadgeItem, ChildWordProfile } from '../types';
 import { triggerDailySessionCompleteConfetti } from '../utils/confetti';
@@ -30,6 +31,7 @@ interface HomeViewProps {
   onStartDrill: () => void;
   onStartCoach?: () => void;
   onStartPhonics?: () => void;
+  onOpenMouthGuide?: () => void;
   onClaimDailyChallenge: () => void;
   onOpenRewardShop?: () => void;
 }
@@ -42,6 +44,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onStartDrill,
   onStartCoach,
   onStartPhonics,
+  onOpenMouthGuide,
   onClaimDailyChallenge,
   onOpenRewardShop,
 }) => {
@@ -379,6 +382,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 {language === 'en'
                   ? '31-step diagnostic report & real-time Live API voice chat'
                   : '31-चरणीय डायग्नोस्टिक रिपोर्ट और रीयल-टाइम वॉइस चैट'}
+              </p>
+            </div>
+          </div>
+          <div className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+            <ArrowRight className="w-4 h-4 text-white" />
+          </div>
+        </button>
+      )}
+
+      {/* FEATURED (ADDITIVE): Mouth Guide - Robot Shows How To Say Each Sound */}
+      {onOpenMouthGuide && (
+        <button
+          onClick={onOpenMouthGuide}
+          className="w-full text-left p-4 rounded-3xl bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-600 text-white shadow-md hover:opacity-95 active:scale-98 transition flex items-center justify-between gap-3 cursor-pointer"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0">
+              <Smile className="w-6 h-6 text-amber-200" />
+            </div>
+            <div>
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-200 block">
+                {language === 'en' ? 'Visual Tongue & Lip Guide' : 'जीभ और होंठ गाइड'}
+              </span>
+              <h4 className="text-sm font-extrabold text-white leading-tight">
+                {language === 'en' ? 'Mouth Guide' : 'माउथ गाइड (कैसे बोलें)'}
+              </h4>
+              <p className="text-[11px] text-indigo-100 mt-0.5 line-clamp-1">
+                {language === 'en'
+                  ? 'Watch Buddy show lips, tongue & air for 24 sounds!'
+                  : 'रोबोट से 24 ध्वनियों के लिए होंठ व जीभ की सही स्थिति देखें!'}
               </p>
             </div>
           </div>

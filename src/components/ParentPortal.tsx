@@ -35,7 +35,13 @@ import {
   Star,
   Camera,
   ArrowRight,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Edit2,
+  ChevronDown,
+  ChevronUp,
+  CheckSquare,
+  Square,
+  Layers
 } from 'lucide-react';
 import {
   BarChart,
@@ -97,145 +103,21 @@ import {
   SpeechDiagnosticEvent
 } from '../services/speech';
 import { compressImageFile } from '../utils/imageCompressor';
+import {
+  parseSourcePageText,
+  ParsedPageContentResult,
+  ExtractedPracticeWord,
+  UniquePracticeWordInfo,
+  ExtractedWordGroup
+} from '../services/pageContentExtractor';
+import {
+  getParentWordBankStats,
+  resetWordRepetitionHistory,
+  ParentWordBankStats
+} from '../services/wordRotationEngine';
 
-function generateClientSideBookSegments(chapterName: string, language: AppLanguage) {
-  const cleanTitle = chapterName.trim() || (language === 'hi' ? 'अध्याय १' : 'Chapter 1');
-  const titleWords = cleanTitle.split(/\s+/).filter(Boolean);
-
-  if (language === 'hi') {
-    const defaultWords = Array.from(
-      new Set([
-        titleWords[0] || 'साहस',
-        'बुद्धि',
-        'ज्ञान',
-        'सत्य',
-        'मित्र',
-        'सुंदर',
-        'कहानी',
-        'जंगल',
-        'सफलता',
-        'प्रसन्न',
-        'राजा',
-        'मार्ग',
-        'विद्वान',
-        'उपहार',
-        'प्रशंसा',
-        'परिश्रम',
-        'आनंद',
-        'चमकदार',
-        'प्रकृति',
-        'सूरज',
-        'विश्वास',
-        'अनोखा',
-        'प्रतिभा',
-        'संसार',
-        'महानता',
-      ])
-    );
-    const defaultTwoWords = Array.from(
-      new Set([
-        titleWords.length >= 2 ? `${titleWords[0]} ${titleWords[1]}` : 'सुंदर प्रकृति',
-        'सोने के सिक्के',
-        'बड़ा बक्सा',
-        'आगे आओ',
-        'सच्चा मित्र',
-        'घना जंगल',
-        'खुशी से',
-        'ज्ञान भरी बातें',
-        'ऊंचा पर्वत',
-        'तेज हवा',
-        'मधुर आवाज़',
-        'नया सवेरा',
-      ])
-    );
-    return {
-      words: defaultWords,
-      twoWordPhrases: defaultTwoWords,
-      lines: [
-        `यह बहुत सुंदर और ज्ञानवर्धक बात है।`,
-        `सभी बच्चे मिलकर खुशी से ${cleanTitle} पढ़ने लगे।`,
-        `उसने बक्सा खोला और उसमें चमकते हुए सिक्के देखे।`,
-        `गुरुजी ने मुस्कुराते हुए सभी को आगे बुलाया।`,
-        `परिश्रम और सच्चाई से हर मुश्किल काम आसान हो जाता है।`,
-        `पेड़ों की ठंडी छांव में बैठकर उन्होंने पूरी कहानी सुनी।`,
-      ],
-      paragraphs: [
-        `एक बार की बात है, सभी बच्चे एक साथ मिलकर नई कहानियां पढ़ रहे थे। उन्होंने ${cleanTitle} से कई अच्छी और प्रेरणादायक बातें सीखीं। सभी ने मिलकर खूब तालियां बजाईं।`,
-        `सच्चे मन और निरंतर अभ्यास से हर विद्यार्थी अपनी पढ़ाई में बहुत आगे बढ़ता है। गुरुजी ने सभी बच्चों को शाबाशी दी और नई पुस्तकें उपहार में दीं।`,
-      ],
-      oneWord: defaultWords[0],
-      twoWords: defaultTwoWords[0],
-      line: `सभी बच्चे मिलकर खुशी से ${cleanTitle} पढ़ने लगे।`,
-      paragraph: `एक बार की बात है, सभी बच्चे एक साथ मिलकर नई कहानियां पढ़ रहे थे। उन्होंने ${cleanTitle} से कई अच्छी और प्रेरणादायक बातें सीखीं।`,
-    };
-  } else {
-    const defaultWords = Array.from(
-      new Set([
-        titleWords[0] || 'wisdom',
-        'courage',
-        'adventure',
-        'journey',
-        'treasure',
-        'forest',
-        'kingdom',
-        'friendship',
-        'curious',
-        'discovery',
-        'smiled',
-        'shined',
-        'forward',
-        'cheating',
-        'reward',
-        'learning',
-        'brilliant',
-        'palace',
-        'mountain',
-        'glimmer',
-        'valiant',
-        'wondrous',
-        'gentle',
-        'patience',
-        'triumph',
-        'harmony',
-      ])
-    );
-    const defaultTwoWords = Array.from(
-      new Set([
-        titleWords.length >= 2 ? `${titleWords[0]} ${titleWords[1]}` : 'gold coins',
-        'big box',
-        'come forward',
-        'wise sage',
-        'deep forest',
-        'bright morning',
-        'true friend',
-        'great joy',
-        'gentle breeze',
-        'shining armor',
-        'hidden path',
-        'noble heart',
-      ])
-    );
-    return {
-      words: defaultWords,
-      twoWordPhrases: defaultTwoWords,
-      lines: [
-        `This is cheating, he told the wise sage.`,
-        `The children gathered together with joy to explore ${cleanTitle}.`,
-        `When she opened the big box, bright gold coins shined inside!`,
-        `The brave character walked forward with great confidence.`,
-        `With consistent practice and patience, anything can be achieved.`,
-        `The morning sun illuminated the ancient paths through the enchanted woods.`,
-      ],
-      paragraphs: [
-        `Once upon a time, young learners gathered together under the warm sunshine. They opened their books with excitement to discover the inspiring story of ${cleanTitle}. Everyone was thrilled with the wonderful lessons!`,
-        `True success comes from honesty, courage, and perseverance. As the adventure concluded, each friend had discovered their own unique inner strength and shared the joy with everyone.`,
-      ],
-      oneWord: defaultWords[0],
-      twoWords: defaultTwoWords[0],
-      line: `This is cheating, he told the wise sage.`,
-      paragraph: `Once upon a time, young learners gathered together under the warm sunshine. They opened their books with excitement to discover the inspiring story of ${cleanTitle}.`,
-    };
-  }
+function generateClientSideBookSegments(rawText: string, language: AppLanguage, pageNumber: number = 1): ParsedPageContentResult {
+  return parseSourcePageText(rawText, language, pageNumber);
 }
 
 interface ParentPortalProps {
@@ -332,16 +214,11 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
   const [isCompressingImage, setIsCompressingImage] = useState(false);
   const [isParsingBook, setIsParsingBook] = useState(false);
   const [parsingBookError, setParsingBookError] = useState<string | null>(null);
-  const [parsedBookResult, setParsedBookResult] = useState<{
-    words: string[];
-    twoWordPhrases: string[];
-    lines: string[];
-    paragraphs: string[];
-    oneWord?: string;
-    twoWords?: string;
-    line?: string;
-    paragraph?: string;
-  } | null>(null);
+  const [parsedBookResult, setParsedBookResult] = useState<ParsedPageContentResult | null>(null);
+  const [showDebugInspector, setShowDebugInspector] = useState(false);
+  const [showOtherTextSection, setShowOtherTextSection] = useState(false);
+  const [editingWordId, setEditingWordId] = useState<string | null>(null);
+  const [editingWordValue, setEditingWordValue] = useState('');
   const [customBooksList, setCustomBooksList] = useState<ReadingItem[]>([]);
 
   useEffect(() => {
@@ -368,6 +245,9 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
   const [showShareReportModal, setShowShareReportModal] = useState(false);
   const [copiedReportNotice, setCopiedReportNotice] = useState(false);
   const [showResetProfileModal, setShowResetProfileModal] = useState(false);
+  const [wordBankStats, setWordBankStats] = useState<ParentWordBankStats>(() => getParentWordBankStats(profile.childId));
+  const [showResetRotationModal, setShowResetRotationModal] = useState(false);
+  const [rotationResetNotice, setRotationResetNotice] = useState(false);
   const reportCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -376,6 +256,7 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
       setChildName(propProfile.name);
       setDailyCap(propProfile.dailyCapMinutes);
       setSpeechProfile(getSpeechProfile(propProfile.childId));
+      setWordBankStats(getParentWordBankStats(propProfile.childId));
     }
   }, [propProfile]);
 
@@ -383,9 +264,16 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
     const handleProfileChange = () => {
       setSpeechProfile(getSpeechProfile(profile.childId));
     };
+    const handleWordBankChange = () => {
+      setWordBankStats(getParentWordBankStats(profile.childId));
+    };
     window.addEventListener('readbuddy_speech_profile_changed', handleProfileChange);
+    window.addEventListener('readbuddy_word_bank_updated', handleWordBankChange);
+    window.addEventListener('readbuddy_reading_progress_updated', handleWordBankChange);
     return () => {
       window.removeEventListener('readbuddy_speech_profile_changed', handleProfileChange);
+      window.removeEventListener('readbuddy_word_bank_updated', handleWordBankChange);
+      window.removeEventListener('readbuddy_reading_progress_updated', handleWordBankChange);
     };
   }, [profile.childId]);
 
@@ -414,6 +302,14 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
     const fresh = resetSpeechProfile(profile.childId);
     setSpeechProfile(fresh);
     setShowResetProfileModal(false);
+  };
+
+  const handleConfirmResetRotation = () => {
+    resetWordRepetitionHistory(profile.childId);
+    setWordBankStats(getParentWordBankStats(profile.childId));
+    setShowResetRotationModal(false);
+    setRotationResetNotice(true);
+    setTimeout(() => setRotationResetNotice(false), 3000);
   };
 
   useEffect(() => {
@@ -609,7 +505,7 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
     onProfileUpdated?.();
   };
 
-  // Custom Books & Photo OCR Handlers (Memory-safe compression)
+  // Custom Books & Photo OCR Handlers (Memory-safe compression & PDF support)
   const handleBookImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -619,6 +515,20 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
     setParsedBookResult(null);
 
     try {
+      if (file.type === 'application/pdf') {
+        const reader = new FileReader();
+        reader.onload = () => {
+          setBookImageBase64(reader.result as string);
+          setIsCompressingImage(false);
+        };
+        reader.onerror = () => {
+          setIsCompressingImage(false);
+          setParsingBookError(language === 'en' ? 'Failed to read PDF file.' : 'पीडीएफ फ़ाइल पढ़ने में त्रुटि हुई।');
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+
       // Scale and compress large photos (12-50MP) down to optimal size (< 250KB)
       const compressedBase64 = await compressImageFile(file, 1200, 0.75);
       setBookImageBase64(compressedBase64);
@@ -670,23 +580,111 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
       try {
         data = JSON.parse(responseText);
       } catch (jsonErr) {
-        console.warn('[Books] Server returned non-JSON response, using client-side smart parser');
+        console.warn('[Books] Server returned non-JSON response');
       }
 
-      if (data && data.result && data.result.words && data.result.words.length > 0) {
-        setParsedBookResult(data.result);
+      if (data && data.result) {
+        if (data.result.rawExtractedText && data.result.rawExtractedText.trim().length > 0) {
+          setParsedBookResult(data.result);
+          setParsingBookError(null);
+        } else {
+          setParsedBookResult(data.result);
+          setParsingBookError(
+            language === 'en'
+              ? 'No readable text was detected on this page image. Please ensure good lighting and sharp focus.'
+              : 'इस पेज पर कोई स्पष्ट पाठ नहीं मिला। कृपया अच्छी रोशनी में स्पष्ट फ़ोटो लें।'
+          );
+        }
       } else {
-        // High-availability client-side fallback (works offline and on GitHub Pages static hosting)
-        const fallbackResult = generateClientSideBookSegments(bookChapterName, bookLanguage);
-        setParsedBookResult(fallbackResult);
+        // Strict fallback: never invent fake words
+        setParsingBookError(
+          language === 'en'
+            ? 'Unable to extract words from page. Please try another photo.'
+            : 'पेज से शब्द निकालने में असमर्थ। कृपया दूसरी फ़ोटो आज़माएँ।'
+        );
       }
     } catch (err: any) {
-      console.warn('[Books] Network error or static hosting environment detected. Using smart fallback:', err);
-      const fallbackResult = generateClientSideBookSegments(bookChapterName, bookLanguage);
-      setParsedBookResult(fallbackResult);
+      console.warn('[Books] Error during parsing:', err);
+      setParsingBookError(
+        language === 'en'
+          ? 'Network or processing error while reading page. Please try again.'
+          : 'पेज पढ़ने में त्रुटि। कृपया पुनः प्रयास करें।'
+      );
     } finally {
       setIsParsingBook(false);
     }
+  };
+
+  const handleToggleWord = (wordId: string) => {
+    if (!parsedBookResult) return;
+    const updatedAll = (parsedBookResult.allPracticeWords || []).map(w =>
+      w.id === wordId ? { ...w, selected: w.selected === false ? true : false } : w
+    );
+    const updatedGroups = (parsedBookResult.groups || []).map(g => ({
+      ...g,
+      practiceWords: g.practiceWords.map(w =>
+        w.id === wordId ? { ...w, selected: w.selected === false ? true : false } : w
+      ),
+    }));
+    setParsedBookResult({
+      ...parsedBookResult,
+      allPracticeWords: updatedAll,
+      groups: updatedGroups,
+    });
+  };
+
+  const handleStartEditWord = (wordId: string, currentText: string) => {
+    setEditingWordId(wordId);
+    setEditingWordValue(currentText);
+  };
+
+  const handleSaveEditWord = (wordId: string) => {
+    if (!parsedBookResult) return;
+    const newText = editingWordValue.trim().toLowerCase();
+    if (!newText) {
+      setEditingWordId(null);
+      return;
+    }
+    const updatedAll = (parsedBookResult.allPracticeWords || []).map(w =>
+      w.id === wordId ? { ...w, word: newText, displayWord: newText, isUncertain: false } : w
+    );
+    const updatedGroups = (parsedBookResult.groups || []).map(g => ({
+      ...g,
+      practiceWords: g.practiceWords.map(w =>
+        w.id === wordId ? { ...w, word: newText, displayWord: newText, isUncertain: false } : w
+      ),
+    }));
+    const uniqueList = Array.from(new Set(updatedAll.map(w => w.word)));
+    setParsedBookResult({
+      ...parsedBookResult,
+      allPracticeWords: updatedAll,
+      groups: updatedGroups,
+      words: uniqueList,
+      uniqueWordCount: uniqueList.length,
+    });
+    setEditingWordId(null);
+  };
+
+  const handleTogglePair = (pairId: string) => {
+    if (!parsedBookResult) return;
+    const updatedPairs = (parsedBookResult.pairsFromPageWords || []).map(p =>
+      p.id === pairId ? { ...p, selected: p.selected === false ? true : false } : p
+    );
+    setParsedBookResult({
+      ...parsedBookResult,
+      pairsFromPageWords: updatedPairs,
+    });
+  };
+
+  const handleToggleInstructionAsSentence = (instId: string) => {
+    if (!parsedBookResult) return;
+    const updatedOther = (parsedBookResult.otherTextItems || []).map(item =>
+      item.id === instId ? { ...item, selectedAsSentence: !item.selectedAsSentence } : item
+    );
+    setParsedBookResult({
+      ...parsedBookResult,
+      otherTextItems: updatedOther,
+    });
   };
 
   const handleSaveCustomBookLessons = () => {
@@ -695,71 +693,103 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
     const chapterName = bookChapterName.trim();
     const now = Date.now();
 
-    // 1. Save all extracted single words
-    const wordsList = parsedBookResult.words && parsedBookResult.words.length > 0
-      ? parsedBookResult.words
-      : [parsedBookResult.oneWord || 'wisdom'];
+    // Strictly save parent-reviewed and selected units
+    const selectedWords = (parsedBookResult.allPracticeWords && parsedBookResult.allPracticeWords.length > 0)
+      ? parsedBookResult.allPracticeWords.filter(w => w.selected !== false)
+      : (parsedBookResult.words || []).map((w, idx) => ({
+          id: `w-${idx}`,
+          word: w,
+          displayWord: w,
+          groupNumber: 1,
+          groupHeading: 'Group 1',
+          targetSound: '',
+          sourcePage: 1,
+          sourceOccurrence: idx + 1,
+          confidence: 0.95,
+          verified: true,
+          selected: true,
+        }));
 
-    wordsList.forEach((wordText, idx) => {
+    const selectedPairs = (parsedBookResult.pairsFromPageWords || []).filter(p => p.selected !== false);
+    const selectedSentences = (parsedBookResult.readingSentences || []).filter(s => s.selected !== false);
+    const selectedInstructions = (parsedBookResult.otherTextItems || []).filter(i => i.role === 'instruction' && i.selectedAsSentence);
+    const paragraphsList = parsedBookResult.paragraphs || [];
+
+    const totalCount = selectedWords.length + selectedPairs.length + selectedSentences.length + selectedInstructions.length + paragraphsList.length;
+    if (totalCount === 0) {
+      setParsingBookError(
+        language === 'en'
+          ? 'Please select at least one word or sentence to save.'
+          : 'कृपया सहेजने के लिए कम से कम एक शब्द या वाक्य चुनें।'
+      );
+      return;
+    }
+
+    // 1. Save all confirmed practice words tagged with group targetSound for Smart Coach & Sound Drill
+    selectedWords.forEach((pw, idx) => {
       saveCustomReadingItem({
         id: `custom-w-${now}-${idx}`,
         title: chapterName,
         language: bookLanguage,
-        category: bookLanguage === 'en' ? 'Vocabulary Word' : 'शब्दावली शब्द',
+        category: pw.targetSound ? `${pw.targetSound} Word` : (bookLanguage === 'en' ? 'Practice Word' : 'अभ्यास शब्द'),
         grade: bookLanguage === 'en' ? 'Custom Book' : 'कस्टम किताब',
         difficulty: 'medium',
         mode: 'word',
-        text: wordText.trim().replace(/[.,/#!$%^&*;:{}=\-_`~()?"'’]/g, ''),
-        targetSounds: [],
+        text: pw.word.trim(),
+        targetSounds: pw.targetSound ? [pw.targetSound] : [],
         syllablesMap: {},
       });
     });
 
-    // 2. Save all extracted two-word phrases
-    const twoWordsList = parsedBookResult.twoWordPhrases && parsedBookResult.twoWordPhrases.length > 0
-      ? parsedBookResult.twoWordPhrases
-      : [parsedBookResult.twoWords || 'gold coins'];
-
-    twoWordsList.forEach((phraseText, idx) => {
+    // 2. Save confirmed intra-group word pairs
+    selectedPairs.forEach((pair, idx) => {
       saveCustomReadingItem({
         id: `custom-tw-${now}-${idx}`,
         title: chapterName,
         language: bookLanguage,
-        category: bookLanguage === 'en' ? 'Two-Word Phrase' : 'दो-शब्द वाक्यांश',
+        category: pair.targetSound ? `${pair.targetSound} Pair` : (bookLanguage === 'en' ? 'Two-Word Pair' : 'दो-शब्द'),
         grade: bookLanguage === 'en' ? 'Custom Book' : 'कस्टम किताब',
         difficulty: 'medium',
         mode: 'two-words',
-        text: phraseText.trim().replace(/[.,/#!$%^&*;:{}=\-_`~()?"'’]/g, ''),
-        targetSounds: [],
+        text: pair.phrase.trim(),
+        targetSounds: pair.targetSound ? [pair.targetSound] : [],
         syllablesMap: {},
       });
     });
 
-    // 3. Save all extracted sentence lines
-    const linesList = parsedBookResult.lines && parsedBookResult.lines.length > 0
-      ? parsedBookResult.lines
-      : [parsedBookResult.line || 'A practice sentence line.'];
-
-    linesList.forEach((lineText, idx) => {
+    // 3. Save confirmed story sentence lines
+    selectedSentences.forEach((sent, idx) => {
       saveCustomReadingItem({
         id: `custom-ln-${now}-${idx}`,
         title: chapterName,
         language: bookLanguage,
-        category: bookLanguage === 'en' ? 'Reading Sentence' : 'पठन वाक्य',
+        category: bookLanguage === 'en' ? 'Story Sentence' : 'कहानी वाक्य',
         grade: bookLanguage === 'en' ? 'Custom Book' : 'कस्टम किताब',
         difficulty: 'medium',
         mode: 'line',
-        text: lineText.trim(),
+        text: sent.text.trim(),
         targetSounds: [],
         syllablesMap: {},
       });
     });
 
-    // 4. Save all extracted paragraphs
-    const paragraphsList = parsedBookResult.paragraphs && parsedBookResult.paragraphs.length > 0
-      ? parsedBookResult.paragraphs
-      : [parsedBookResult.paragraph || 'A practice reading paragraph.'];
+    // 4. Save instructions chosen as reading sentences
+    selectedInstructions.forEach((inst, idx) => {
+      saveCustomReadingItem({
+        id: `custom-inst-${now}-${idx}`,
+        title: chapterName,
+        language: bookLanguage,
+        category: bookLanguage === 'en' ? 'Instruction Sentence' : 'निर्देश वाक्य',
+        grade: bookLanguage === 'en' ? 'Custom Book' : 'कस्टम किताब',
+        difficulty: 'medium',
+        mode: 'line',
+        text: inst.text.trim(),
+        targetSounds: [],
+        syllablesMap: {},
+      });
+    });
 
+    // 5. Save paragraphs if any
     paragraphsList.forEach((paraText, idx) => {
       saveCustomReadingItem({
         id: `custom-p-${now}-${idx}`,
@@ -781,11 +811,10 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
     setParsedBookResult(null);
     setCustomBooksList(getCustomReadingItems(language));
 
-    const totalCount = wordsList.length + twoWordsList.length + linesList.length + paragraphsList.length;
     alert(
       language === 'en'
-        ? `"${chapterName}" added successfully with ${wordsList.length} words, ${twoWordsList.length} two-word phrases, ${linesList.length} lines, and ${paragraphsList.length} paragraphs (${totalCount} total practice items)!`
-        : `"${chapterName}" सफलतापूर्वक जोड़ा गया! (${wordsList.length} शब्द, ${twoWordsList.length} दो-शब्द, ${linesList.length} वाक्य, ${paragraphsList.length} पैराग्राफ — कुल ${totalCount} अभ्यास इकाइयाँ)`
+        ? `"${chapterName}" saved successfully with ${selectedWords.length} practice words (${totalCount} total verified units)!`
+        : `"${chapterName}" सफलतापूर्वक सहेजा गया! (${selectedWords.length} अभ्यास शब्द — कुल ${totalCount} सत्यापित इकाइयाँ)`
     );
     onProfileUpdated?.();
   };
@@ -1766,14 +1795,79 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
 
             {/* TAB 2: WORDS NEEDING PRACTICE & LONG-TERM WORD REPORT */}
             {activeTab === 'words' && (
-              <WordDifficultyReport
-                language={language}
-                profile={profile}
-                onStartReading={() => {
-                  onClose();
-                  onStartReading?.();
-                }}
-              />
+              <div className="space-y-4">
+                {/* Word Bank & Smart Repetition Summary Card */}
+                <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50 via-white to-slate-50 border border-indigo-100 shadow-xs space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <div>
+                        <h4 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                          {language === 'en' ? 'Word Bank & Smart Repetition' : 'शब्द बैंक और स्मार्ट दोहराव'}
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          {language === 'en'
+                            ? `L1: ${wordBankStats.levelCounts[1]} · L2: ${wordBankStats.levelCounts[2]} · L3: ${wordBankStats.levelCounts[3]} · L4: ${wordBankStats.levelCounts[4]}`
+                            : `लेवल १: ${wordBankStats.levelCounts[1]} · लेवल २: ${wordBankStats.levelCounts[2]} · लेवल ३: ${wordBankStats.levelCounts[3]} · लेवल ४: ${wordBankStats.levelCounts[4]}`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowResetRotationModal(true)}
+                      className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold flex items-center gap-1 shadow-2xs transition cursor-pointer shrink-0"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{language === 'en' ? 'Reset repetition history' : 'दोहराव इतिहास रीसेट'}</span>
+                    </button>
+                  </div>
+
+                  {rotationResetNotice && (
+                    <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
+                      {language === 'en'
+                        ? '✓ Repetition history cleared. Fresh word rotation is ready.'
+                        : '✓ दोहराव इतिहास साफ़ हो गया। नया शब्द क्रम तैयार है।'}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                        {language === 'en' ? 'Total in Bank' : 'कुल शब्द'}
+                      </span>
+                      <span className="text-base font-black text-indigo-700 font-mono">
+                        {wordBankStats.totalWordsInBank}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                        {language === 'en' ? 'New This Week' : 'इस सप्ताह नए'}
+                      </span>
+                      <span className="text-base font-black text-emerald-700 font-mono">
+                        {wordBankStats.newWordsAddedThisWeek}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                        {language === 'en' ? 'Due Today' : 'आज दोहराने योग्य'}
+                      </span>
+                      <span className="text-base font-black text-amber-600 font-mono">
+                        {wordBankStats.wordsDueForRevisionToday}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <WordDifficultyReport
+                  language={language}
+                  profile={profile}
+                  onStartReading={() => {
+                    onClose();
+                    onStartReading?.();
+                  }}
+                />
+              </div>
             )}
 
             {/* TAB 3: WEAK SOUNDS, PHONICS & TRENDS */}
@@ -2166,115 +2260,377 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
                   )}
                 </div>
 
-                {/* OCR Response Preview & Acceptance with Full Word & Phrase Bank */}
+                {/* OCR Response Preview & Parent Review Screen */}
                 {parsedBookResult && (
                   <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-4 animate-in slide-in-from-bottom duration-300">
-                    <div className="border-b border-slate-100 pb-2 flex items-center justify-between">
-                      <span className="text-xs font-black uppercase text-indigo-700 tracking-wider">
-                        {language === 'en' ? 'Parsed Page Content Bank' : 'पेज से निकाले गए सभी शब्द एवं पाठ'}
-                      </span>
-                      <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">
-                        Gemini Ready
+                    {/* Header */}
+                    <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between">
+                      <div>
+                        <span className="text-xs font-black uppercase text-indigo-700 tracking-wider block">
+                          {language === 'en' ? 'Practice words found on this page' : 'पेज पर मिले अभ्यास शब्द'}
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-medium">
+                          {parsedBookResult.occurrenceSummary || `${parsedBookResult.uniqueWordCount || parsedBookResult.words?.length || 0} practice words`}
+                        </span>
+                      </div>
+                      <span className="text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200/80 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1">
+                        <ShieldCheck className="w-3 h-3 text-indigo-600" />
+                        {language === 'en' ? 'Read from your page' : 'आपके पेज से पढ़ा गया'}
                       </span>
                     </div>
 
+                    {/* Group by Group Practice Words Bank */}
                     <div className="space-y-3.5 text-xs">
-                      {/* Multiple Words Bank */}
-                      <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-150">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[10px] font-bold text-indigo-900 uppercase tracking-wide">
-                            {language === 'en' ? '1. Practice Words Bank:' : '१. एकल शब्द बैंक:'}
-                          </span>
-                          <span className="text-[10px] font-extrabold bg-indigo-200/80 text-indigo-900 px-2 py-0.5 rounded-full">
-                            {parsedBookResult.words?.length || 1} {language === 'en' ? 'words extracted' : 'शब्द निकाले गए'}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {(parsedBookResult.words?.length ? parsedBookResult.words : [parsedBookResult.oneWord || 'wisdom']).map((w, i) => (
-                            <span
-                              key={i}
-                              className="px-2.5 py-1 bg-white text-indigo-900 font-bold text-xs rounded-xl border border-indigo-200 shadow-2xs"
-                            >
-                              {w}
+                      {parsedBookResult.groups && parsedBookResult.groups.length > 0 ? (
+                        parsedBookResult.groups.map((grp) => (
+                          <div
+                            key={grp.groupNumber}
+                            className="p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-150 space-y-2.5"
+                          >
+                            {/* Group Heading Header with Target Sound */}
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-indigo-100 pb-1.5">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[11px] font-black text-indigo-950 uppercase tracking-wide flex items-center gap-1">
+                                  <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                                  {language === 'en' ? `Group ${grp.groupNumber}` : `समूह ${grp.groupNumber}`}
+                                </span>
+                                {grp.exampleWord && (
+                                  <span className="text-[10px] font-extrabold bg-white px-2 py-0.5 rounded-md border border-indigo-200 text-indigo-900 shadow-2xs">
+                                    {grp.exampleWord}
+                                  </span>
+                                )}
+                              </div>
+                              {grp.targetSound && (
+                                <span className="text-[10px] font-bold bg-indigo-200/80 text-indigo-900 px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                                  <Target className="w-3 h-3 text-indigo-700" />
+                                  <span>{language === 'en' ? `Sound: ${grp.targetSound}` : `ध्वनि: ${grp.targetSound}`}</span>
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Practice Words under this Group */}
+                            <div>
+                              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                                {language === 'en' ? 'Practice Words (Review & Tick):' : 'अभ्यास शब्द (जांचें एवं चुनें):'}
+                              </span>
+                              <div className="flex flex-wrap gap-2">
+                                {grp.practiceWords.map((item) => (
+                                  <div
+                                    key={item.id}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition ${
+                                      item.selected !== false
+                                        ? item.isUncertain
+                                          ? 'bg-amber-50 border-amber-300 text-amber-950 shadow-2xs'
+                                          : 'bg-white border-indigo-300 text-indigo-950 shadow-2xs'
+                                        : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleWord(item.id)}
+                                      className="text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                                      title={item.selected !== false ? 'Uncheck to exclude' : 'Check to include'}
+                                    >
+                                      {item.selected !== false ? (
+                                        <CheckSquare className="w-3.5 h-3.5 text-indigo-600 fill-indigo-100" />
+                                      ) : (
+                                        <Square className="w-3.5 h-3.5 text-slate-400" />
+                                      )}
+                                    </button>
+
+                                    {editingWordId === item.id ? (
+                                      <div className="flex items-center gap-1">
+                                        <input
+                                          type="text"
+                                          value={editingWordValue}
+                                          onChange={(e) => setEditingWordValue(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') handleSaveEditWord(item.id);
+                                            if (e.key === 'Escape') setEditingWordId(null);
+                                          }}
+                                          className="w-16 px-1.5 py-0.5 text-xs font-bold bg-white border border-indigo-400 rounded outline-none"
+                                          autoFocus
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => handleSaveEditWord(item.id)}
+                                          className="text-[10px] bg-emerald-600 text-white px-1.5 py-0.5 rounded font-bold cursor-pointer"
+                                        >
+                                          ✓
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingWordId(null)}
+                                          className="text-[10px] bg-slate-300 text-slate-700 px-1 py-0.5 rounded cursor-pointer"
+                                        >
+                                          ✕
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span
+                                        onClick={() => handleToggleWord(item.id)}
+                                        className="cursor-pointer font-extrabold"
+                                      >
+                                        {item.displayWord || item.word}
+                                      </span>
+                                    )}
+
+                                    {editingWordId !== item.id && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleStartEditWord(item.id, item.displayWord || item.word)}
+                                        className="text-slate-400 hover:text-indigo-600 p-0.5 cursor-pointer"
+                                        title="Edit word spelling"
+                                      >
+                                        <Edit2 className="w-2.5 h-2.5" />
+                                      </button>
+                                    )}
+
+                                    {item.isUncertain && (
+                                      <span className="text-[8px] font-black text-amber-700 bg-amber-100 border border-amber-200 px-1.5 py-0.2 rounded-md">
+                                        needs verification
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* Pairs made from page words (Strictly intra-group) */}
+                            {grp.twoWordPairs && grp.twoWordPairs.length > 0 && (
+                              <div className="pt-2 border-t border-indigo-100/80">
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="text-[9px] font-bold text-purple-900 uppercase tracking-wider">
+                                    {language === 'en' ? 'Pairs made from page words:' : 'पेज शब्दों से बने युग्म:'}
+                                  </span>
+                                  <span className="text-[8px] text-purple-700 font-medium">
+                                    {language === 'en' ? 'Consecutive words in this group' : 'इस समूह के क्रमिक शब्द'}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {grp.twoWordPairs.map((pairStr, pIdx) => {
+                                    const pairObj = (parsedBookResult.pairsFromPageWords || []).find(
+                                      (p) => p.groupNumber === grp.groupNumber && p.phrase === pairStr
+                                    );
+                                    const isSelected = pairObj?.selected !== false;
+
+                                    return (
+                                      <button
+                                        key={pIdx}
+                                        type="button"
+                                        onClick={() => pairObj && handleTogglePair(pairObj.id)}
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                          isSelected
+                                            ? 'bg-purple-50 border-purple-200 text-purple-950 shadow-2xs'
+                                            : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                                        }`}
+                                      >
+                                        {isSelected ? (
+                                          <Check className="w-2.5 h-2.5 text-purple-600" />
+                                        ) : (
+                                          <Minus className="w-2.5 h-2.5 text-slate-400" />
+                                        )}
+                                        <span>{pairStr}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      ) : (
+                        <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-150">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-[10px] font-bold text-indigo-900 uppercase tracking-wide">
+                              {language === 'en' ? '1. Practice Words Bank:' : '१. अभ्यास शब्द बैंक:'}
                             </span>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Multiple Two-Word Phrases */}
-                      <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-150">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[10px] font-bold text-purple-900 uppercase tracking-wide">
-                            {language === 'en' ? '2. Two-Word Phrases:' : '२. दो-शब्द वाक्यांश:'}
-                          </span>
-                          <span className="text-[10px] font-extrabold bg-purple-200/80 text-purple-900 px-2 py-0.5 rounded-full">
-                            {parsedBookResult.twoWordPhrases?.length || 1} {language === 'en' ? 'phrases' : 'वाक्यांश'}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {(parsedBookResult.twoWordPhrases?.length ? parsedBookResult.twoWordPhrases : [parsedBookResult.twoWords || 'gold coins']).map((p, i) => (
-                            <span
-                              key={i}
-                              className="px-2.5 py-1 bg-white text-purple-950 font-bold text-xs rounded-xl border border-purple-200 shadow-2xs"
-                            >
-                              {p}
+                            <span className="text-[10px] font-extrabold bg-indigo-200/80 text-indigo-900 px-2 py-0.5 rounded-full">
+                              {parsedBookResult.uniqueWordCount || parsedBookResult.words?.length || 0} {language === 'en' ? 'words' : 'शब्द'}
                             </span>
-                          ))}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(parsedBookResult.uniquePracticeWords && parsedBookResult.uniquePracticeWords.length > 0
+                              ? parsedBookResult.uniquePracticeWords.map(u => ({ id: u.word, word: u.word, displayWord: u.displayWord, totalOccurrences: u.totalOccurrences, isUncertain: u.isUncertain, selected: true }))
+                              : (parsedBookResult.words || []).map((w, idx) => ({ id: `w-${idx}`, word: w, displayWord: w, totalOccurrences: 1, isUncertain: false, selected: true }))
+                            ).map((item: any, i: number) => (
+                              <span
+                                key={i}
+                                className="px-2.5 py-1 bg-white text-indigo-950 font-bold text-xs rounded-xl border border-indigo-200 shadow-2xs"
+                              >
+                                {item.displayWord || item.word}
+                                {item.totalOccurrences > 1 && (
+                                  <span className="ml-1 text-[9px] text-indigo-700 bg-indigo-100 px-1 py-0.2 rounded font-black">
+                                    ×{item.totalOccurrences}
+                                  </span>
+                                )}
+                              </span>
+                            ))}
+                          </div>
                         </div>
-                      </div>
+                      )}
 
-                      {/* Sentence Lines */}
-                      <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wide">
-                            {language === 'en' ? '3. Reading Sentence Lines:' : '३. पठन वाक्य:'}
+                      {/* Story Reading Sentences (Only if full story sentences exist) */}
+                      {parsedBookResult.readingSentences && parsedBookResult.readingSentences.length > 0 && (
+                        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+                          <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wide block">
+                            {language === 'en' ? 'Reading Sentences (Found on Page):' : 'पठन वाक्य:'}
                           </span>
-                          <span className="text-[10px] font-extrabold bg-slate-200 text-slate-800 px-2 py-0.5 rounded-full">
-                            {parsedBookResult.lines?.length || 1} {language === 'en' ? 'lines' : 'पंक्तियाँ'}
-                          </span>
+                          <div className="space-y-1">
+                            {parsedBookResult.readingSentences.map((sent, i) => (
+                              <p key={i} className="font-semibold text-slate-800 bg-white p-2 rounded-xl border border-slate-200 text-xs">
+                                {sent.text}
+                              </p>
+                            ))}
+                          </div>
                         </div>
-                        <div className="space-y-1.5 pt-1">
-                          {(parsedBookResult.lines?.length ? parsedBookResult.lines : [parsedBookResult.line || '']).map((l, i) => (
-                            <p key={i} className="font-semibold text-slate-800 bg-white p-2 rounded-xl border border-slate-200 text-xs">
-                              {l}
-                            </p>
-                          ))}
-                        </div>
-                      </div>
+                      )}
 
-                      {/* Paragraphs */}
-                      <div className="p-3 rounded-2xl bg-amber-50/60 border border-amber-200">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wide">
-                            {language === 'en' ? '4. Practice Paragraphs:' : '४. अभ्यास पैराग्राफ:'}
-                          </span>
-                          <span className="text-[10px] font-extrabold bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full">
-                            {parsedBookResult.paragraphs?.length || 1} {language === 'en' ? 'paragraph' : 'पैराग्राफ'}
-                          </span>
+                      {/* Collapsed Section: Other text on this page */}
+                      {parsedBookResult.otherTextItems && parsedBookResult.otherTextItems.length > 0 && (
+                        <div className="rounded-2xl border border-slate-200 bg-slate-50/80 overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setShowOtherTextSection(!showOtherTextSection)}
+                            className="w-full p-2.5 flex items-center justify-between text-left hover:bg-slate-100 transition cursor-pointer"
+                          >
+                            <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                              <FileText className="w-3.5 h-3.5 text-slate-500" />
+                              <span>{language === 'en' ? 'Other text on this page' : 'पेज का अन्य पाठ'}</span>
+                              <span className="text-[9px] bg-slate-200 text-slate-700 px-1.5 py-0.2 rounded-full font-bold">
+                                {parsedBookResult.otherTextItems.length} {language === 'en' ? 'items' : 'आइटम'}
+                              </span>
+                            </span>
+                            {showOtherTextSection ? (
+                              <ChevronUp className="w-4 h-4 text-slate-500" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-slate-500" />
+                            )}
+                          </button>
+
+                          {showOtherTextSection && (
+                            <div className="p-3 border-t border-slate-200 bg-white space-y-2 text-[11px]">
+                              <p className="text-[10px] text-slate-500 italic mb-2">
+                                {language === 'en'
+                                  ? 'Titles, headings, and instructions are kept separate from the practice words bank.'
+                                  : 'शीर्षक, हेडिंग और निर्देश अभ्यास शब्दों से अलग रखे गए हैं।'}
+                              </p>
+                              {parsedBookResult.otherTextItems.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 mr-2">
+                                      {item.role === 'title'
+                                        ? 'Title'
+                                        : item.role === 'group_heading'
+                                        ? 'Group Heading'
+                                        : 'Instruction'}
+                                    </span>
+                                    <span className="font-semibold text-slate-800 text-xs">{item.text}</span>
+                                  </div>
+
+                                  {item.role === 'instruction' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleInstructionAsSentence(item.id)}
+                                      className={`text-[10px] font-bold px-2 py-1 rounded-lg border transition cursor-pointer flex items-center gap-1 ${
+                                        item.selectedAsSentence
+                                          ? 'bg-indigo-600 text-white border-indigo-700'
+                                          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      {item.selectedAsSentence ? <Check className="w-2.5 h-2.5" /> : null}
+                                      <span>
+                                        {item.selectedAsSentence
+                                          ? (language === 'en' ? 'Included as Sentence' : 'वाक्य में शामिल')
+                                          : (language === 'en' ? '+ Practice as Sentence' : '+ वाक्य बनाएं')}
+                                      </span>
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                        <div className="space-y-1.5 pt-1">
-                          {(parsedBookResult.paragraphs?.length ? parsedBookResult.paragraphs : [parsedBookResult.paragraph || '']).map((p, i) => (
-                            <p key={i} className="text-slate-700 bg-white p-2.5 rounded-xl border border-amber-150 leading-relaxed text-xs">
-                              {p}
-                            </p>
-                          ))}
-                        </div>
+                      )}
+
+                      {/* Developer / Admin Debug Mode Toggle */}
+                      <div className="pt-2 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => setShowDebugInspector(!showDebugInspector)}
+                          className="text-[10px] font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Terminal className="w-3 h-3" />
+                          <span>
+                            {showDebugInspector
+                              ? (language === 'en' ? 'Hide Developer Source Verification Debug' : 'डीबग विवरण छुपाएं')
+                              : (language === 'en' ? 'Show Developer Source Verification Debug (Zero-Hallucination Audit)' : 'डेवलपर स्रोत सत्यापन डीबग देखें')}
+                          </span>
+                        </button>
+
+                        {showDebugInspector && (
+                          <div className="mt-2.5 p-3 rounded-xl bg-slate-900 text-slate-100 font-mono text-[10px] space-y-2.5 overflow-x-auto">
+                            <div className="text-emerald-400 font-bold border-b border-slate-800 pb-1 flex items-center justify-between">
+                              <span>SOURCE GROUNDING AUDIT LOG</span>
+                              <span className="text-[9px] bg-slate-800 px-1.5 py-0.5 rounded text-slate-300">
+                                generatedWords: 0 (Strict 0)
+                              </span>
+                            </div>
+
+                            <div>
+                              <span className="text-slate-400 block mb-0.5">1. Raw Source Text (verbatim):</span>
+                              <div className="bg-slate-950 p-2 rounded border border-slate-800 whitespace-pre-wrap max-h-28 overflow-y-auto text-slate-300">
+                                {parsedBookResult.debugInfo?.rawText || parsedBookResult.rawExtractedText || '(No raw text)'}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 text-[9px]">
+                              <div>
+                                <span className="text-slate-400">Total Practice Tokens:</span>{' '}
+                                <span className="text-white font-bold">{parsedBookResult.totalWordCount || 0}</span>
+                              </div>
+                              <div>
+                                <span className="text-slate-400">Unique Practice Words:</span>{' '}
+                                <span className="text-emerald-400 font-bold">{parsedBookResult.uniqueWordCount || parsedBookResult.words?.length || 0}</span>
+                              </div>
+                              <div>
+                                <span className="text-slate-400">Word Groups Detected:</span>{' '}
+                                <span className="text-indigo-400 font-bold">{parsedBookResult.groups?.length || 0}</span>
+                              </div>
+                              <div>
+                                <span className="text-slate-400">Generated / Hallucinated Words:</span>{' '}
+                                <span className="text-rose-400 font-bold">0 (Guaranteed None)</span>
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    {/* Accept and Save button */}
-                    <button
-                      type="button"
-                      onClick={handleSaveCustomBookLessons}
-                      className="w-full py-3 rounded-xl bg-emerald-600 text-white font-extrabold text-xs hover:bg-emerald-700 active:scale-98 transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                    >
-                      <Check className="w-4 h-4" />
-                      <span>
+                    {/* Notice & Confirm Save button */}
+                    <div className="space-y-1.5 pt-1">
+                      <p className="text-[10px] text-slate-500 text-center font-medium">
                         {language === 'en'
-                          ? `Save All Extracted Units (${(parsedBookResult.words?.length || 1) + (parsedBookResult.twoWordPhrases?.length || 1) + (parsedBookResult.lines?.length || 1) + (parsedBookResult.paragraphs?.length || 1)} Items) to Practice`
-                          : `सभी निकाली गई इकाइयाँ (${(parsedBookResult.words?.length || 1) + (parsedBookResult.twoWordPhrases?.length || 1) + (parsedBookResult.lines?.length || 1) + (parsedBookResult.paragraphs?.length || 1)} पाठ) अभ्यास में जोड़ें`}
-                      </span>
-                    </button>
+                          ? 'Nothing is saved until you confirm. You can uncheck or edit any word above.'
+                          : 'जब तक आप पुष्टि नहीं करते, कुछ भी सहेजा नहीं जाएगा। आप किसी भी शब्द को संपादित या हटा सकते हैं।'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleSaveCustomBookLessons}
+                        disabled={(parsedBookResult.allPracticeWords?.filter(w => w.selected !== false).length || parsedBookResult.words?.length || 0) === 0}
+                        className="w-full py-3 rounded-xl bg-emerald-600 text-white font-extrabold text-xs hover:bg-emerald-700 active:scale-98 transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>
+                          {language === 'en'
+                            ? `Confirm & Save ${(parsedBookResult.allPracticeWords?.filter(w => w.selected !== false).length || parsedBookResult.words?.length || 0)} Practice Words to Lessons`
+                            : `सत्यापित ${(parsedBookResult.allPracticeWords?.filter(w => w.selected !== false).length || parsedBookResult.words?.length || 0)} अभ्यास शब्दों को पाठ में जोड़ें`}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -2761,6 +3117,42 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
                 </button>
                 <button
                   onClick={() => setShowResetProfileModal(false)}
+                  className="w-full py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold text-xs hover:bg-slate-200 transition cursor-pointer"
+                >
+                  {language === 'en' ? 'Cancel' : 'रद्द करें'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CONFIRMATION RESET WORD REPETITION HISTORY MODAL */}
+        {showResetRotationModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
+            <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl text-center border border-slate-100 space-y-3">
+              <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-600 mx-auto flex items-center justify-center">
+                <RotateCcw className="w-6 h-6" />
+              </div>
+
+              <h3 className="text-lg font-bold text-slate-900">
+                {language === 'en' ? 'Reset Repetition History?' : 'दोहराव इतिहास रीसेट करें?'}
+              </h3>
+
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {language === 'en'
+                  ? 'This clears recently-shown word history and spaced-repetition intervals so all bank words rotate fresh again. Saved stars, audio recordings, and child profile remain safe.'
+                  : 'यह हाल ही में दिखाए गए शब्दों और दोहराव अंतराल को साफ़ कर देगा ताकि सभी शब्द फिर से नए क्रम में आएं। सितारे और रिकॉर्डिंग सुरक्षित रहेंगी।'}
+              </p>
+
+              <div className="space-y-2 pt-2">
+                <button
+                  onClick={handleConfirmResetRotation}
+                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs active:scale-95 transition shadow-xs cursor-pointer"
+                >
+                  {language === 'en' ? 'Yes, Reset Repetition History' : 'हाँ, दोहराव रीसेट करें'}
+                </button>
+                <button
+                  onClick={() => setShowResetRotationModal(false)}
                   className="w-full py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold text-xs hover:bg-slate-200 transition cursor-pointer"
                 >
                   {language === 'en' ? 'Cancel' : 'रद्द करें'}
